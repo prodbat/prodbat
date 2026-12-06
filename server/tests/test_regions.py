@@ -15,7 +15,7 @@ FRANKFURT = SETTINGS.model_copy(update={"region": "frankfurt"})
 def check_from_oregon(db, site):
     async def go(sessions):
         async with http_client(site) as client:
-            return await run_due_checks(sessions, client, OREGON, recheck_after=0)
+            return await run_due_checks(sessions, client, OREGON, recheck_after=0, confirm_for=dt.timedelta(0))
     return run(go, db)
 
 

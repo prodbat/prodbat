@@ -101,7 +101,7 @@ def evaluate(db):
 def run_checks(db, site):
     async def go(sessions):
         async with http_client(site) as client:
-            return await run_due_checks(sessions, client, SETTINGS, recheck_after=0)
+            return await run_due_checks(sessions, client, SETTINGS, recheck_after=0, confirm_for=dt.timedelta(0))
 
     return run(go, db)
 

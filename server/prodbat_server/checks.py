@@ -10,18 +10,23 @@ import time
 from dataclasses import dataclass
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .config import Settings
 from .flows import SAY, flow_for
 from .incidents import report, resolve
 from .models import Incident, Project, SiteCheck
-from .words import day, plural
+from .words import day, lasted, plural
 
 CHECK_EVERY = dt.timedelta(minutes=5)
 TIMEOUT = 15.0
-# A failed check is tried once more before the site is called down.
+# A failed check is tried once more before it counts as a failure.
 RECHECK_AFTER = 20.0
+# A site or page must keep failing this long before anyone is told: a cold start or a deploy
+# restart that answers again within a minute or two is not an outage. Until then it is checked
+# every RETRY_EVERY. On real history (late Nov 2026) every failure streak was over within 85 seconds.
+CONFIRM_FOR = dt.timedelta(minutes=2)
+RETRY_EVERY = dt.timedelta(minutes=1)
 USER_AGENT = "Prodbat/0.1 (site check; +https://github.com/prodbat/prodbat)"
 # The site answered, but only to say it will not talk to us (a login wall,
 # a bot challenge, a rate limit). That is not evidence it is down.
@@ -109,7 +114,29 @@ async def other_regions(db, project: Project, settings: Settings, now: dt.dateti
     return latest
 
 
-async def check_project(sessions, client, settings: Settings, project_id, recheck_after: float) -> Result:
+async def failing_since(db, project_id, path: str, region: str | None) -> dt.datetime | None:
+    """When the current run of failed checks of `path` from this region began, or None if the latest passed."""
+    same = [SiteCheck.project_id == project_id, SiteCheck.path == path,
+            SiteCheck.region == region if region else SiteCheck.region.is_(None)]
+    last_good = await db.scalar(select(func.max(SiteCheck.ts)).where(*same, SiteCheck.ok.is_not(False)))
+    return await db.scalar(select(func.min(SiteCheck.ts)).where(
+        *same, SiteCheck.ok.is_(False), *([SiteCheck.ts > last_good] if last_good else [])))
+
+
+async def confirmed(db, project: Project, path: str, settings: Settings, now: dt.datetime,
+                    confirm_for: dt.timedelta) -> dt.datetime | None:
+    """For a check that just failed: when the failing began, once it has lasted `confirm_for`.
+    Until then None, and the project is checked again sooner."""
+    await db.flush()
+    since = await failing_since(db, project.id, path, settings.region or None) or now
+    if now - since >= confirm_for:
+        return since
+    project.next_check_at = min(project.next_check_at or now + RETRY_EVERY, now + RETRY_EVERY)
+    return None
+
+
+async def check_project(sessions, client, settings: Settings, project_id, recheck_after: float,
+                        confirm_for: dt.timedelta = CONFIRM_FOR) -> Result:
     async with sessions() as db:
         domain = (await db.get(Project, project_id)).domain
     result = await check_site(client, domain)
@@ -125,11 +152,12 @@ async def check_project(sessions, client, settings: Settings, project_id, rechec
         elsewhere = await other_regions(db, project, settings, now) if result.ok is False else {}
         if result.ok is False and any(elsewhere.values()):
             pass  # another region loaded it just now: a problem on the way from here, not the site being down
-        elif result.ok is False:
+        elif result.ok is False and (since := await confirmed(db, project, "/", settings, now, confirm_for)):
             places = "from outside" if not elsewhere else f"from {len(elsewhere) + 1} places"
+            how_long = f" It has been failing for {lasted((now - since).total_seconds())}." if now > since else ""
             await report(db, project, settings, kind="down", level="broken", title="Your site is not loading",
-                         what=f"{domain} {result.error}. We tried twice {places}.",
-                         who="Everyone who visits.", started_at=now,
+                         what=f"{domain} {result.error}. We tried twice {places}.{how_long}",
+                         who="Everyone who visits.", started_at=since,
                          todo="Check your host's status page and your last deploy, "
                               "or paste the line below into your coding agent.")
         elif result.ok:
@@ -153,11 +181,11 @@ async def check_project(sessions, client, settings: Settings, project_id, rechec
             db.add(SiteCheck(project_id=project_id, ts=now, path=path, ok=page.ok, status=page.status, ms=page.ms,
                              error=page.error, region=settings.region or None))
             flow = flow_for(None, path)
-            if page.ok is False:
+            if page.ok is False and (since := await confirmed(db, project, path, settings, now, confirm_for)):
                 await report(db, project, settings, kind="page", key=path, level="broken",
                              title=f"Your {SAY[flow][1]} page is not loading" if flow else f"{path} is not loading",
                              what=f"{domain}{path} {page.error}. The home page loads. We tried twice from outside.",
-                             who="Everyone who opens that page.", started_at=now, data={"path": path})
+                             who="Everyone who opens that page.", started_at=since, data={"path": path})
             elif page.ok:
                 broken = await db.scalar(select(Incident).where(
                     Incident.project_id == project_id, Incident.kind == "page", Incident.key == path,
@@ -169,7 +197,8 @@ async def check_project(sessions, client, settings: Settings, project_id, rechec
     return result
 
 
-async def run_due_checks(sessions, client, settings: Settings, recheck_after: float = RECHECK_AFTER) -> int:
+async def run_due_checks(sessions, client, settings: Settings, recheck_after: float = RECHECK_AFTER,
+                         confirm_for: dt.timedelta = CONFIRM_FOR) -> int:
     """Check every site that is due. Returns how many were checked.
     Several workers can run at once; each claims its sites with SKIP LOCKED."""
     now = dt.datetime.now(dt.UTC)
@@ -181,7 +210,8 @@ async def run_due_checks(sessions, client, settings: Settings, recheck_after: fl
             project.next_check_at = now + dt.timedelta(seconds=project.check_every_seconds or CHECK_EVERY.total_seconds())
         claimed = [project.id for project in due]
         await db.commit()
-    await asyncio.gather(*(check_project(sessions, client, settings, pid, recheck_after) for pid in claimed))
+    await asyncio.gather(*(check_project(sessions, client, settings, pid, recheck_after, confirm_for)
+                           for pid in claimed))
     return len(claimed)
 
 
