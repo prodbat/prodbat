@@ -419,6 +419,7 @@ function stubs({ installed = [], added = false, codexList = '' } = {}) {
       },
       run: (bin, args) => { calls.push([bin, ...args]); return { status: 0 }; },
       say: (text) => said.push(text),
+      signsIn: async () => true,
     },
   };
 }
@@ -478,4 +479,31 @@ test('connect for Cursor writes the project MCP config with only the address, no
   assert.ok(!fs.existsSync(path.join(dir, '.mcp.json')), 'only Cursor\'s file');
   assert.match(said.join(''), /turn on prodbat and sign in.*Set up Prodbat on this project/s);
   assert.equal(AGENTS.cursor.name, 'Cursor');
+});
+
+
+test('connect on a self-hosted server makes the site with the admin token and gives Claude Code the key', async () => {
+  const dir = project({ 'package.json': '{}' });
+  const { calls, said, tools } = stubs({ installed: ['claude'] });
+  await connect(dir, { server: base, token: 'admin', email: 'you@example.com', domain: 'self.com' }, { ...tools, signsIn: async () => false });
+  assert.match(fs.readFileSync(path.join(dir, '.env'), 'utf8'), /PRODBAT_KEY=pbs_secret/);
+  assert.deepEqual(calls.slice(1), [
+    ['claude', 'mcp', 'add', '--transport', 'http', 'prodbat', `${base}/mcp`, '--header', 'Authorization: Bearer pbs_secret'],
+    ['claude', SET_UP],
+  ]);
+  assert.ok(!calls.some((c) => c[2] === 'login'), 'no sign-in on a server that has none');
+  assert.match(said.join(''), /Setting this project up on/);
+  process.exitCode = 0;
+});
+
+test('connect on a self-hosted server takes an add-site key, and says what it needs without one', async () => {
+  const dir = project({ 'package.json': '{}' });
+  const { calls, tools } = stubs({ installed: ['claude'], added: true });
+  await connect(dir, { server: base, key: 'pbs_secret', 'no-start': true }, { ...tools, signsIn: async () => false });
+  assert.deepEqual(calls.slice(1).map((c) => c.slice(0, 3).join(' ')), ['claude mcp remove', 'claude mcp add']);
+  assert.ok(fs.existsSync(path.join(dir, 'prodbat.json')), 'the project files are written');
+
+  const bare = project({ 'package.json': '{}' });
+  await assert.rejects(connect(bare, { server: base }, { ...stubs({ installed: ['claude'] }).tools, signsIn: async () => false }),
+    /doesn't sign agents in.*--token <the server's PRODBAT_ADMIN_TOKEN> --email.*add-site/s);
 });

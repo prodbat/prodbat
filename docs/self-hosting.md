@@ -11,9 +11,25 @@ docker compose up -d
 docker compose exec prodbat python -m prodbat_server add-site yourapp.com --email you@example.com
 ```
 
-`add-site` prints three things: the script tag for your site, the private link to your page, and a secret key for your server and the command line.
+`add-site` prints the script tag for your site, the private link to your page, a secret key for your server and the command line, and the line that connects your coding agent (next section).
 
 Put HTTPS in front of port 8000 with a reverse proxy (Caddy, nginx, or your host's own), and set `PRODBAT_PROXY_HOPS` to the number of proxies in front of the server. If it is wrong, every visitor looks like the same person.
+
+## Connect your coding agent
+
+In your app's project folder:
+
+```sh
+npx prodbat@latest connect --server https://prodbat.yourdomain.com --key <the key add-site printed>
+```
+
+Or let it create the site from there, with the server's `PRODBAT_ADMIN_TOKEN` instead of running `add-site`:
+
+```sh
+npx prodbat@latest connect --server https://prodbat.yourdomain.com --token <admin token> --email you@example.com
+```
+
+It writes `PRODBAT_KEY` and `PRODBAT_URL` to `.env` (kept out of git), `prodbat.json` and Prodbat's instructions for agents, adds Prodbat's MCP server to Claude Code with the key in your own settings (never in the repo), and starts Claude Code already asked to set Prodbat up. A self-hosted server has no sign-in for agents, so the key is what lets the agent in. For Codex or Cursor it sets the project up and says what to add. The agent then adds the script tag and server reporting and works through `npx prodbat setup`.
 
 ## Without Docker
 
@@ -32,6 +48,24 @@ Some work is queued in the `job_queue` table rather than done on a timer, such a
 
 What OSV, deps.dev and endoflife.date say about a package version or release line is kept in `package_facts` and `eol_facts` and shared by every site, so a version many sites use is asked about once. Security problems and newest versions are asked again after a day, deprecations and end of life dates after a week.
 
+## Checking from a second location
+
+Outside checks normally come from wherever the server runs, so a network problem near the server can look like your site being down. A probe on another machine, anywhere, checks the same sites and records what it saw; before calling a site down, the server looks at what the probes saw a moment ago, and a site another location loaded fine is not called down. Probes never alert.
+
+```sh
+PRODBAT_DATABASE_URL=postgresql+psycopg://prodbat:<password>@<your database>:5432/prodbat \
+PRODBAT_REGION=frankfurt \
+python -m prodbat_server probe
+```
+
+The probe needs to reach the database, so open it to that machine only (and use TLS: add `?sslmode=require`). Then switch the sites on:
+
+```sh
+docker compose exec prodbat python -m prodbat_server add-site yourapp.com --regions
+```
+
+Watch that the probe keeps running the way you watch the server itself (below): if it stops, checks quietly go back to one location.
+
 ## Settings
 
 All settings are environment variables. `.env.example` lists them with what each one does.
@@ -42,7 +76,9 @@ All settings are environment variables. `.env.example` lists them with what each
 | `PRODBAT_PUBLIC_URL` | The address browsers reach this server at |
 | `PRODBAT_PROXY_HOPS` | Reverse proxies in front of the server (0 if none) |
 | `PRODBAT_ADMIN_TOKEN` | Lets `npx prodbat init --token` create projects over the network |
-| `PRODBAT_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `PRODBAT_MAIL_FROM` | Outgoing email; without a host, emails are printed in the log |
+| `PRODBAT_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `PRODBAT_MAIL_FROM` | Outgoing email; without a host, emails are printed in the log. Emails go out as plain text with a designed HTML version |
+| `PRODBAT_SMTP_STARTTLS` | `true` (the default) to upgrade the connection with STARTTLS; `false` for a server that doesn't offer it |
+| `PRODBAT_REGION` | Only for a probe (`python -m prodbat_server probe`): the name its checks are recorded under, such as `frankfurt` |
 | `PRODBAT_KEEP_DAYS` | Days of visits, errors and checks to keep (365) |
 | `PRODBAT_LOG_KEEP_DAYS` | Days of log lines to keep (7). A single site can be given its own number in the `log_keep_days` column of `projects` |
 | `PRODBAT_LOG_LINES_PER_MINUTE` | Log lines one site may send a minute before the rest are dropped (3000) |
@@ -137,9 +173,9 @@ GitHub is offered only when all five are set. Restart the server and the worker.
 ## What you take on
 
 - **Nobody watches the watcher.** If this server stops, nothing tells you. Point `PRODBAT_WATCHER_URL` at any service that alerts when it stops being called.
-- **One location.** Your site is loaded from wherever this server runs, so a network problem near the server can look like your site being down. A failed load is tried a second time before it counts.
+- **One location, unless you add a probe.** Your site is loaded from wherever this server runs. A failed load is tried again 20 seconds later and then every minute, and the site is only called down after 2 minutes of failing, which filters out cold starts and deploys. A network problem near the server can still look like an outage; a probe in a second location (above) fixes that.
 - **Email deliverability is yours.** Alerts are only as reliable as the SMTP provider you give it.
-- **There is no sign-in.** The page link is the secret; anyone who has it can read the page. Use `add-site --new-key` to replace a leaked secret key.
+- **There is no sign-in.** The page link is the secret; anyone who has it can read the page. Agents connect with the project's secret key rather than a browser sign-in. Use `add-site --new-key` to replace a leaked key, then run `connect` again with the new one.
 - **Log storage.** Log lines are rows in the same Postgres database. They are the bulk of its size; how long to keep them is your call.
 - **Backups.** Everything is in the one Postgres database.
 

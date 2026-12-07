@@ -1,5 +1,5 @@
 """python -m prodbat_server run                  migrate, then serve and watch, in one process
-python -m prodbat_server add-site yourapp.com --email you@example.com
+python -m prodbat_server add-site yourapp.com --email you@example.com [--regions]
 python -m prodbat_server migrate | serve | worker    the same pieces, separately
 python -m prodbat_server probe                     checks from another region (PRODBAT_REGION)
 python -m prodbat_server vapid-keys                a key pair for phone notifications (web push)
@@ -18,7 +18,7 @@ from .config import Settings
 from .models import Project, hash_secret, new_secret, normalize_domain
 
 
-async def add_site(domain: str, email: str | None, new_key: bool) -> None:
+async def add_site(domain: str, email: str | None, new_key: bool, regions: bool = False) -> None:
     from fastapi import HTTPException
 
     from .api import create_project, script_tag
@@ -33,6 +33,10 @@ async def add_site(domain: str, email: str | None, new_key: bool) -> None:
             except HTTPException as exc:
                 raise SystemExit(exc.detail) from None
             tag, secret, page = made["script_tag"], made["secret_key"], made["page_url"]
+            if regions:
+                created = await db.scalar(select(Project).where(Project.domain == made["domain"]))
+                created.check_regions = True
+                await db.commit()
             print(f"{made['domain']} is set up.")
         else:
             secret = None
@@ -41,15 +45,21 @@ async def add_site(domain: str, email: str | None, new_key: bool) -> None:
                 project.secret_hash = hash_secret(secret)
             if email:
                 project.alert_email = email
+            if regions:
+                project.check_regions = True
             await db.commit()
             tag, page = script_tag(settings, project), f"{settings.base}/d/{project.page_token}"
             print(f"{project.domain} was already set up.")
     await engine.dispose()
     print(f"\nAdd this to every page:\n\n  {tag}\n")
     print(f"Your page (keep this link private):\n\n  {page}\n")
+    if regions:
+        print("Checked from other regions too, wherever a `python -m prodbat_server probe` runs.\n")
     if secret:
         print("Secret key, for your server and the CLI. It is shown once; set it as PRODBAT_KEY:\n")
         print(f"  {secret}\n")
+        print("To connect your coding agent, in the project's folder:\n")
+        print(f"  npx prodbat@latest connect --server {settings.base} --key {secret}\n")
 
 
 async def telegram_webhook() -> None:
@@ -102,6 +112,9 @@ def main(argv: list[str] | None = None) -> None:
     add.add_argument("domain")
     add.add_argument("--email", help="where alerts and the weekly email go")
     add.add_argument("--new-key", action="store_true", help="replace the secret key of a site that already exists")
+    add.add_argument("--regions", action="store_true",
+                     help="also check it from the other regions where `probe` runs, so a network problem near this "
+                          "server isn't called an outage")
     commands.add_parser("worker", help="outside checks, problem detection and email; run one alongside the server")
     commands.add_parser("migrate", help="create or update the database tables")
     commands.add_parser("probe", help="check sites from another region (set PRODBAT_REGION); never alerts")
@@ -117,7 +130,7 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     args = parser.parse_args(argv)
     if args.command == "add-site":
-        asyncio.run(add_site(args.domain, args.email, args.new_key))
+        asyncio.run(add_site(args.domain, args.email, args.new_key, args.regions))
     elif args.command == "worker":
         from .worker import worker
 

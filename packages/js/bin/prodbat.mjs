@@ -13,6 +13,7 @@ const HELP = `prodbat: visitors, payments and what is broken, for one site.
   npx prodbat connect               for a person, in their project folder: add Prodbat to their coding agent (Claude Code,
                                     Codex or Cursor), sign in once in the browser, and start the agent asked to set it up.
                                     --agent claude|codex|cursor picks one; --no-start only adds and signs in.
+                                    On your own server: --server <url> --token <admin token> --email <addr> (or --key <secret key>).
   npx prodbat check <site>          a one-off look at any site from outside (no account)
   npx prodbat init --email <addr>   set this project up on hosted Prodbat (prodbat.com). Ask the user for the address:
                                     it gets the alerts and an email to activate the dashboard. Prints the script tag to add.
@@ -113,7 +114,10 @@ async function call(s, method, route, { body, auth } = {}) {
   return data;
 }
 
-const show = (flags, data) => process.stdout.write(flags.json ? JSON.stringify(data, null, 2) + '\n' : data.text);
+const show = (flags, data) => {
+  if (flags.quiet) return;
+  process.stdout.write(flags.json ? JSON.stringify(data, null, 2) + '\n' : data.text);
+};
 
 // ---- init ----------------------------------------------------------------
 
@@ -678,8 +682,10 @@ export async function connect(cwd, flags, tools = {}) {
   const run = tools.run || runInherit;
   const quiet = tools.quiet || runQuiet;
   const say = tools.say || ((text) => process.stdout.write(text));
-  const server = (flags.server || HOSTED).replace(/\/+$/, '');
+  const server = (flags.server || settings(cwd, flags).server || HOSTED).replace(/\/+$/, '');
   const url = `${server}/mcp`;
+  // A self-hosted server doesn't sign agents in: the agent carries the project's key instead.
+  const signIn = await (tools.signsIn || signsIn)(server);
 
   let id = flags.agent && String(flags.agent).toLowerCase();
   if (id && !AGENTS[id]) throw new Stop(`--agent is one of: ${Object.keys(AGENTS).join(', ')}.`, 2);
@@ -693,6 +699,7 @@ export async function connect(cwd, flags, tools = {}) {
     else throw new Stop(`Found ${found.map((f) => AGENTS[f].name).join(' and ')}. Run again with --agent ${found.join('|')}.`, 2);
   }
   const agent = AGENTS[id];
+  if (!signIn) return connectSelfHosted(cwd, { ...flags, server }, agent, id, { run, quiet, say });
 
   if (id === 'cursor') {
     const written = writeMcp(cwd, server, true, ['.cursor/mcp.json']);
@@ -721,6 +728,40 @@ export async function connect(cwd, flags, tools = {}) {
   say(`Starting ${agent.name}, asked to: ${SET_UP}\n`);
   const started = run(agent.bin, agent.start);
   if (started.error) throw new Stop(`Couldn't start ${agent.name}. Start it in this folder and ask it: ${SET_UP}`);
+  process.exitCode = started.status ?? 0;
+}
+
+// On a self-hosted server: make the site with the admin token (or take the key
+// of one made with add-site), then give the agent the key in the person's own
+// config, which is never committed. No sign-in step, so no export-and-restart.
+async function connectSelfHosted(cwd, flags, agent, id, { run, quiet, say }) {
+  const url = `${flags.server}/mcp`;
+  let key = flags.key || settings(cwd, flags).key;
+  if (!key || !settings(cwd, flags).config.site_key) {
+    if (!key && !(flags.token || settings(cwd, flags).token)) {
+      throw new Stop(`${flags.server} doesn't sign agents in, so the site needs its key. Run again with --token <the server's PRODBAT_ADMIN_TOKEN> --email <where alerts go> to create it from here, or run \`python -m prodbat_server add-site yourapp.com\` on the server and pass the key it prints with --key.`, 2);
+    }
+    say(`Setting this project up on ${flags.server}...\n`);
+    await init(cwd, { ...flags, ...(key ? { key } : {}), quiet: true });
+    key = settings(cwd, flags).key;
+  }
+  if (id !== 'claude') {
+    const where = id === 'cursor' ? 'Cursor (.cursor/mcp.json is set up; start Cursor from a shell that has PRODBAT_KEY from .env)' : 'Codex';
+    say(`This project is set up on ${flags.server}, and its key is PRODBAT_KEY in .env.\n`
+      + `Add the MCP server ${url} to ${where} with the header "Authorization: Bearer <PRODBAT_KEY>" in your own config, not one in the repo. Then ask it:\n\n  ${SET_UP}\n`);
+    return;
+  }
+  if (quiet(agent.bin, agent.added).status === 0) run(agent.bin, ['mcp', 'remove', 'prodbat']);
+  say(`Adding Prodbat to Claude Code with this project's key (in your own settings, not the repo)...\n`);
+  const added = run(agent.bin, ['mcp', 'add', '--transport', 'http', 'prodbat', url, '--header', `Authorization: Bearer ${key}`]);
+  if (added.status !== 0) throw new Stop(`Claude Code couldn't add the server. Add ${url} as an MCP server named prodbat with the header "Authorization: Bearer <PRODBAT_KEY from .env>".`);
+  if (flags.start === false || flags['no-start']) {
+    say(`Done. Start Claude Code in this folder and ask it: ${SET_UP}\n`);
+    return;
+  }
+  say(`Starting Claude Code, asked to: ${SET_UP}\n`);
+  const started = run(agent.bin, agent.start);
+  if (started.error) throw new Stop(`Couldn't start Claude Code. Start it in this folder and ask it: ${SET_UP}`);
   process.exitCode = started.status ?? 0;
 }
 
