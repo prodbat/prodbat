@@ -11,6 +11,7 @@ const BIN = new URL('../bin/prodbat.mjs', import.meta.url).pathname;
 const seen = [];
 let server, base;
 let claimed = true;
+let oauth = false;
 
 // A stand-in for the Prodbat server.
 before(async () => {
@@ -30,6 +31,9 @@ before(async () => {
         return send(201, { domain: call.body.domain, server: base, site_key: 'pb_site', secret_key: 'pbs_secret', alerts_to: null,
           page_url: `${base}/d/pagetoken`, claim_url: `${base}/claim/k7Q2`, activation_sent_to: call.body.email,
           script_tag: `<script defer src="${base}/p.js" data-site="pb_site"></script>` });
+      }
+      if (req.url === '/.well-known/oauth-protected-resource') {
+        return oauth ? send(200, { resource: `${base}/mcp`, authorization_servers: [base] }) : send(404, { detail: 'not found' });
       }
       if (call.auth !== 'Bearer pbs_secret' && !req.url.startsWith('/api/check')) return send(401, { detail: 'That key does not belong to any project on this server.' });
       if (req.url === '/api/project') {
@@ -233,6 +237,21 @@ test('without an admin token, init starts the project and says an activation ema
   assert.doesNotMatch((await run(dir, 'verify')).stdout, /Not activated/);
 });
 
+test('on a server that signs agents in, the MCP config is just the address and nothing needs exporting', async () => {
+  oauth = true;
+  try {
+    const dir = project({ 'package.json': '{}' });
+    const r = await run(dir, 'init', '--server', base, '--token', 'admin', '--email', 'you@example.com', '--domain', 'signin.com');
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '.mcp.json'), 'utf8')).mcpServers.prodbat, { type: 'http', url: `${base}/mcp` });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '.cursor', 'mcp.json'), 'utf8')).mcpServers.prodbat, { url: `${base}/mcp` });
+    assert.match(r.stdout, /opens the browser for the user to sign in to Prodbat/);
+    assert.doesNotMatch(r.stdout, /export \$\(grep/);
+  } finally {
+    oauth = false;
+  }
+});
+
 test('init sets up the MCP server for Claude Code and Cursor, keeping their other servers and no key', async () => {
   const dir = project({
     'package.json': '{}',
@@ -247,7 +266,7 @@ test('init sets up the MCP server for Claude Code and Cursor, keeping their othe
   const cursor = JSON.parse(fs.readFileSync(path.join(dir, '.cursor', 'mcp.json'), 'utf8'));
   assert.deepEqual(cursor.mcpServers.prodbat, { url: `${base}/mcp`, headers: { Authorization: 'Bearer ${env:PRODBAT_KEY}' } });
   for (const file of ['.mcp.json', '.cursor/mcp.json']) assert.ok(!fs.readFileSync(path.join(dir, file), 'utf8').includes('pbs_'), `no key in ${file}`);
-  assert.match(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), /MCP tools .*PRODBAT_KEY in the environment the agent was started from/);
+  assert.match(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), /MCP tools .*signs in to them once.*PRODBAT_KEY in the environment the agent was started from/);
 
   // Run again: nothing to change. A file that isn't JSON is left alone and said so.
   assert.deepEqual(writeMcp(dir, base), { written: [], skipped: [] });

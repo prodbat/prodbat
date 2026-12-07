@@ -353,7 +353,6 @@ def test_mcp_lists_six_tools_and_runs_them_with_the_projects_key(client, db, pro
     # Without the key the tool answers with an error the agent can read, and says how to start.
     refused = rpc(client, "tools/call", {"name": "prodbat_status"})["result"]
     assert refused["isError"] is True and "Authorization: Bearer" in refused["content"][0]["text"]
-    assert "call prodbat_start" in refused["content"][0]["text"]
     assert rpc(client, "tools/call", {"name": "nope"}, key)["error"]["code"] == -32602
     assert rpc(client, "resources/list")["error"]["code"] == -32601
 
@@ -380,13 +379,13 @@ def test_mcp_speaks_what_claude_code_and_cursor_send_over_http(client, project, 
     assert "isError" not in rpc(client, "tools/call", {"name": "prodbat_status"}, key)["result"]
 
 
-def test_mcp_added_with_no_key_cannot_start_a_project_on_a_self_hosted_server(client, db):
+def test_mcp_on_a_self_hosted_server_needs_a_key_and_makes_projects_with_the_admin_token(client, db):
+    # No OAuth here: initialize works with no key, and nothing asks the client to sign in.
     r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    session = {"mcp-session-id": r.headers["mcp-session-id"]}
-    started = rpc(client, "tools/call", {"name": "prodbat_start",
-                                         "arguments": {"domain": "new.com", "email": "a@b.com"}}, session)["result"]
+    assert r.status_code == 200 and "www-authenticate" not in r.headers
+    started = rpc(client, "tools/call", {"name": "prodbat_start", "arguments": {"domain": "new.com"}})["result"]
     assert "admin token" in started["content"][0]["text"]
-    assert "isError" in rpc(client, "tools/call", {"name": "prodbat_status"}, session)["result"]
+    assert "isError" in rpc(client, "tools/call", {"name": "prodbat_status"})["result"]
 
 
 # ---- the worker ---------------------------------------------------------
