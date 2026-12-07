@@ -20,6 +20,8 @@ This repository is the open-source product. It is early: it runs and is tested l
 
 ## Layout
 
+The `LICENSE` at the top is the AGPL-3.0, which covers the server. The client packages and the skill are MIT, each with its own `LICENSE` in its folder.
+
 | Path | What it is | Licence |
 |---|---|---|
 | `server/` | The server: FastAPI and Postgres. See `server/README.md` | AGPL-3.0 |
