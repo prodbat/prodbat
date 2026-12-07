@@ -9,7 +9,7 @@ from email.utils import formataddr, parseaddr
 from sqlalchemy import select
 
 from .config import Settings
-from .email_html import html_from_text, with_assets
+from .email_html import html_from_text, unsubscribe_url, with_assets
 from .models import Email
 
 MAX_ATTEMPTS = 5
@@ -24,6 +24,9 @@ def build(email: Email, settings: Settings) -> EmailMessage:
     if email.in_reply_to:
         message["In-Reply-To"] = email.in_reply_to
         message["References"] = email.in_reply_to
+    if unsubscribe := unsubscribe_url(email.body):  # mail apps' own unsubscribe button, one click
+        message["List-Unsubscribe"] = f"<{unsubscribe}>"
+        message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     message.set_content(email.body)
     html = email.html or html_from_text(email.subject, email.body)
     message.add_alternative(with_assets(html, settings.base), subtype="html")

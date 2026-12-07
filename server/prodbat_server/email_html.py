@@ -115,7 +115,8 @@ def from_text(subject: str, body: str) -> list[dict]:
             blocks.append({"kind": "code", "text": code[1]})
             continue
         if all(line.startswith("    ") for line in lines):
-            blocks.append(agent(" ".join(stripped)))
+            said = " ".join(stripped)
+            blocks.append(agent(said, label="Run in your project folder" if said.startswith("npx ") else None))
             continue
         if all(s.startswith("- ") for s in stripped):
             blocks.append({"kind": "bullets", "lines": [s[2:] for s in stripped]})
@@ -148,6 +149,18 @@ def from_text(subject: str, body: str) -> list[dict]:
     return blocks
 
 
+UNSUBSCRIBE = re.compile(r"^.*Unsubscribe: (https?://\S+)\s*$", re.M)
+
+
+def unsubscribe_url(body: str) -> str | None:
+    found = UNSUBSCRIBE.search(body)
+    return found[1] if found else None
+
+
 def html_from_text(subject: str, body: str) -> str:
+    """An unsubscribe line becomes a small link at the foot, not a button."""
+    unsubscribe = unsubscribe_url(body)
+    body = UNSUBSCRIBE.sub("", body).rstrip()
     preheader = next((s for s in (line.strip() for line in body.split("\n")) if s and not URL.fullmatch(s)), "")
-    return render(subject, from_text(subject, body), preheader=preheader[:140])
+    return render(subject, from_text(subject, body), preheader=preheader[:140],
+                  footer_links=[("Unsubscribe", unsubscribe)] if unsubscribe else None)

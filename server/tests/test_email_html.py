@@ -82,3 +82,14 @@ def test_the_logo_and_bat_are_linked_from_the_sending_server():
     email = Email(to="a@example.com", sender_name="Prodbat", subject="Hello", body="Hi there.", message_id="<x@pb>")
     html = build(email, SETTINGS).get_body(("html",)).get_content()
     assert "https://pb.example/static/email/logo.png" in html and "__PRODBAT_ASSETS__" not in html
+
+
+def test_an_unsubscribe_line_is_a_footer_link_and_a_one_click_header():
+    from prodbat_server.mailer import build
+    from prodbat_server.models import Email
+    from .helpers import SETTINGS
+    body = "Hello.\n\n    npx prodbat@latest connect\n\nAndrew\n\nDon't want these? Unsubscribe: https://pb.example/updates/unsubscribe?email=a&t=b"
+    msg = build(Email(to="a@example.com", sender_name="Prodbat", subject="News", body=body, message_id="<x@pb>"), SETTINGS)
+    assert msg["List-Unsubscribe"] == "<https://pb.example/updates/unsubscribe?email=a&t=b>"
+    html = msg.get_body(("html",)).get_content()
+    assert ">Unsubscribe</a>" in html and "Open the link" not in html and "Run in your project folder" in html
