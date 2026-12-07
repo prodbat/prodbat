@@ -15,6 +15,7 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .advisories import check_advisories
+from .package_list import check_list_age
 from .config import Settings
 from .freshness import check_freshness
 from .models import Project, QueuedJob
@@ -54,6 +55,8 @@ async def check_packages(sessions, client: httpx.AsyncClient, settings: Settings
         await check_advisories(db, project, client, settings, now)
         await db.commit()
         await check_freshness(db, project, client, settings, now)
+        await db.commit()
+        await check_list_age(db, project, settings, now)
         await db.commit()
 
 

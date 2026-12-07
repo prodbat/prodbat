@@ -321,6 +321,7 @@ DISMISSABLE = {"error", "server", "route"}
 NOT_DISMISSABLE = {
     "advisory": "a known security problem", "deprecated": "a deprecated package", "eol": "software that is out of "
     "support", "runtime": "a language version missing security fixes",
+    "package_list": "an out-of-date package list, which leaves new packages unchecked",
 }
 REASON_MIN = 15
 
@@ -503,6 +504,8 @@ async def _check_task(db: AsyncSession, project: Project, settings: Settings, ht
                       "after changing it.",
         "eol": "Not fixed: Prodbat still sees the old version. Deploy, and run `npx prodbat deps`.",
         "runtime": "Not fixed: the running server still reports the old Node.js version. Deploy the change.",
+        "package_list": "Not fixed: no new package list has arrived. Run `npx prodbat deps`, and add it to the "
+                        "build so every deploy sends one.",
     }
     return answer(None if incident.kind in ("route", "server", "error", "job", "queue", "quiet") else False,
                   waiting.get(incident.kind, "Not fixed yet."))

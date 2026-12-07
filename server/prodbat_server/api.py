@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .checks import certificate_expiry, check_site, domain_expiry
 from . import email_html as eh
+from .package_list import check_list_age
 from . import security
 from .config import Settings
 from . import dependencies, github, push, queue, setup, slack, telegram, webhooks
@@ -570,6 +571,7 @@ async def put_dependencies(request: Request, body: Packages) -> dict:
         project.advisories_checked_at = project.freshness_checked_at = None
         await queue.enqueue(db, "check_packages", project.id)
         project.dependencies_sent_at = dt.datetime.now(dt.UTC)
+        await check_list_age(db, project, request.app.state.settings, project.dependencies_sent_at)  # closes it
         await db.commit()
     return {"ok": True, "packages": len(body.packages)}
 
