@@ -101,8 +101,9 @@ class Settings(BaseSettings):
     def github_private_key_pem(self) -> bytes:
         return (self.github_app_private_key or "").strip().replace("\\n", "\n").encode()
 
-    # Signed webhooks need no settings; this turns them off for a whole server.
-    webhooks: bool = True
+    # Signed webhooks need no other settings. Off for now: project settings don't offer them
+    # until this is true.
+    webhooks: bool = False
 
     # Where this process checks sites from, such as "oregon". Probes in other
     # regions (`python -m prodbat_server probe`) record checks under their own name.

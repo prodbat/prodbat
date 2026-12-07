@@ -183,13 +183,13 @@ def digest(db: AsyncSession, project: Project, new: list[Incident], settings: Se
     if len(new) == 1:
         queue_alert(db, project, new[0], settings)
     elif new:
-        lines = [f"{len(new)} things about {about} need a look. None of them is breaking your site right now.", ""]
+        lines = [f"Prodbat found {len(new)} {about}. None of them is breaking your site right now.", ""]
         for incident in new:
             lines += [f"- {incident.title}", f"  {incident.what}", f"  What to do: {incident.todo}", ""]
         lines += [f"Your page: {settings.base}/d/{project.page_token}", "",
                   "If one of these is not a problem, open your page and press \"This is fine, stop telling me\"."]
         queue_email(db, project, settings,
-                    f"Needs a look: {len(new)} things about {about} on {project.domain}", "\n".join(lines))
+                    f"Needs a look on {project.domain}: {len(new)} {about}", "\n".join(lines))
         slack.post_digest(db, project, settings, new, about)
         telegram.post_digest(db, project, settings, new, about)
         push.post_digest(db, project, settings, new, about)

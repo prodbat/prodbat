@@ -404,7 +404,7 @@ test('any sign of payments, scheduled jobs or a job queue keeps the item on the 
 
 // ---- connect: the homepage's one line --------------------------------------------
 
-import { AGENTS, SET_UP, connect } from '../bin/prodbat.mjs';
+import { AGENTS, SET_UP, connect, guessAgent } from '../bin/prodbat.mjs';
 
 function stubs({ installed = [], added = false, codexList = '' } = {}) {
   const calls = [], said = [];
@@ -420,6 +420,7 @@ function stubs({ installed = [], added = false, codexList = '' } = {}) {
       run: (bin, args) => { calls.push([bin, ...args]); return { status: 0 }; },
       say: (text) => said.push(text),
       signsIn: async () => true,
+      env: {},
     },
   };
 }
@@ -506,4 +507,28 @@ test('connect on a self-hosted server takes an add-site key, and says what it ne
   const bare = project({ 'package.json': '{}' });
   await assert.rejects(connect(bare, { server: base }, { ...stubs({ installed: ['claude'] }).tools, signsIn: async () => false }),
     /doesn't sign agents in.*--token <the server's PRODBAT_ADMIN_TOKEN> --email.*add-site/s);
+});
+
+
+test('connect guesses the agent from the terminal it runs in, then from the project, before asking', async () => {
+  const both = ['claude', 'cursor'];
+  const empty = project({});
+  assert.equal(guessAgent(empty, both, { CLAUDECODE: '1' }).id, 'claude');
+  assert.equal(guessAgent(empty, both, { CURSOR_TRACE_ID: 'x' }).id, 'cursor');
+  assert.equal(guessAgent(empty, both, { __CFBundleIdentifier: 'com.todesktop.230313mzl4w4u92' }).id, 'cursor');
+  assert.equal(guessAgent(project({ '.cursorrules': 'be nice' }), both, {}).why, 'this project has .cursorrules');
+  assert.equal(guessAgent(project({ 'CLAUDE.md': '# notes' }), both, {}).id, 'claude');
+  assert.equal(guessAgent(project({ 'CLAUDE.md': '#', '.cursorrules': 'x' }), both, {}), null, 'both: ask');
+  assert.equal(guessAgent(project({ '.mcp.json': '{}', '.cursor/mcp.json': '{}' }), both, {}), null, "Prodbat's own files say nothing");
+
+  const { said, tools } = stubs({ installed: both });
+  await connect(project({ '.cursorrules': 'x' }), { agent: undefined }, { ...tools, ask: async () => { throw new Error('should not ask'); } });
+  assert.match(said.join(''), /Using Cursor, since this project has \.cursorrules\. Run with --agent claude for another\./);
+});
+
+test('connect --ref carries where the sign-up came from on the MCP address', async () => {
+  const { calls, tools } = stubs({ installed: ['claude'] });
+  await connect(os.tmpdir(), { ref: 'TheSaaSDir', 'no-start': true }, tools);
+  assert.deepEqual(calls[1], ['claude', 'mcp', 'add', '--transport', 'http', 'prodbat', 'https://prodbat.com/mcp?ref=thesaasdir']);
+  await assert.rejects(connect(os.tmpdir(), { ref: 'bad ref!' }, tools), /--ref is letters, digits and dashes/);
 });

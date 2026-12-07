@@ -88,7 +88,7 @@ All settings are environment variables. `.env.example` lists them with what each
 | `PRODBAT_VAPID_PUBLIC_KEY`, `_PRIVATE_KEY`, `_SUBJECT` | Notifications on phones and computers (web push); without them, they aren't offered. See below |
 | `PRODBAT_TELEGRAM_BOT_TOKEN`, `_BOT_NAME`, `_WEBHOOK_SECRET` | Alerts in Telegram; without them, Telegram isn't offered. See below |
 | `PRODBAT_GITHUB_APP_ID`, `_APP_SLUG`, `_APP_PRIVATE_KEY`, `_APP_CLIENT_ID`, `_APP_CLIENT_SECRET` | GitHub issues for each problem, for coding agents that work from issues; without them, GitHub isn't offered. See below |
-| `PRODBAT_WEBHOOKS` | Optional: `false` stops project pages offering a signed webhook. On by default; it needs no other setting |
+| `PRODBAT_WEBHOOKS` | Optional: `true` for project pages to offer a signed webhook. Off for now; it needs no other setting |
 | `PRODBAT_WATCHER_URL` | A URL requested once a minute, so something outside can notice if this server stops |
 
 ### Slack
@@ -148,7 +148,7 @@ The worker also does this when it starts and every six hours, so it heals itself
 
 A project page can open a GitHub issue for each problem and send each problem to a signed webhook, so a cloud coding agent can pick it up. [cloud-agents.md](cloud-agents.md) explains what is sent and how to connect the common agents.
 
-The webhook needs no setup on the server. Owners add an `https://` address on their page. The worker sends to it through the same client as the site checks, so private and internal addresses are refused when the address is added and again each time something is sent. Set `PRODBAT_WEBHOOKS=false` to turn webhooks off for the whole server.
+The webhook needs no setup on the server. Owners add an `https://` address on their page. The worker sends to it through the same client as the site checks, so private and internal addresses are refused when the address is added and again each time something is sent. Webhooks are off for now: set `PRODBAT_WEBHOOKS=true` to offer them.
 
 GitHub issues need a GitHub App, made once for your server. This is separate from any GitHub sign-in. On GitHub, open Settings → Developer settings → GitHub Apps → New GitHub App:
 

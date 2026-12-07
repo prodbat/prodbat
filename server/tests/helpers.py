@@ -18,7 +18,7 @@ from prodbat_server.models import Email, FailedRequest, Pageview
 TEST_DB = os.environ.get("PRODBAT_TEST_DATABASE_URL", "postgresql+psycopg://localhost/prodbat_test")
 BROWSER = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15"
 SETTINGS = Settings(database_url=TEST_DB, proxy_hops=1, admin_token="admin", public_url="https://pb.example",
-                    smtp_host=None, mail_from="alerts@pb.example", watcher_url=None)
+                    smtp_host=None, mail_from="alerts@pb.example", watcher_url=None, webhooks=True)
 NOW = dt.datetime.now(dt.UTC)
 
 

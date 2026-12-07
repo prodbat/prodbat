@@ -14,6 +14,7 @@ const HELP = `prodbat: visitors, payments and what is broken, for one site.
                                     Codex or Cursor), sign in once in the browser, and start the agent asked to set it up.
                                     --agent claude|codex|cursor picks one; --no-start only adds and signs in.
                                     On your own server: --server <url> --token <admin token> --email <addr> (or --key <secret key>).
+                                    --ref <source> records where you came from, such as a partner's offer.
   npx prodbat check <site>          a one-off look at any site from outside (no account)
   npx prodbat init --email <addr>   set this project up on hosted Prodbat (prodbat.com). Ask the user for the address:
                                     it gets the alerts and an email to activate the dashboard. Prints the script tag to add.
@@ -654,6 +655,27 @@ function installedAgents(which) {
   return Object.keys(AGENTS).filter((id) => which(AGENTS[id].bin));
 }
 
+// Files that say a project is worked on with an agent. Not the ones Prodbat
+// writes itself (.mcp.json, .cursor/mcp.json, .claude/skills/prodbat).
+const PROJECT_HINTS = {
+  claude: ['CLAUDE.md', '.claude/settings.json', '.claude/settings.local.json', '.claude/commands', '.claude/agents'],
+  cursor: ['.cursorrules', '.cursor/rules'],
+  codex: ['.codex'],
+};
+
+// Which of the installed agents this person most likely means, before asking:
+// the terminal connect runs in, then what the project already uses.
+export function guessAgent(cwd, installed, env = process.env) {
+  if (installed.includes('claude') && env.CLAUDECODE) return { id: 'claude', why: "you're in Claude Code" };
+  if (installed.includes('cursor') && (env.CURSOR_TRACE_ID || /todesktop/i.test(env.__CFBundleIdentifier || ''))) {
+    return { id: 'cursor', why: "you're in Cursor's terminal" };
+  }
+  const found = installed.map((id) => [id, PROJECT_HINTS[id].find((file) => exists(path.join(cwd, file)))])
+    .filter(([, file]) => file);
+  if (found.length === 1) return { id: found[0][0], why: `this project has ${found[0][1]}` };
+  return null;
+}
+
 async function askWhich(choices) {
   const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -683,9 +705,12 @@ export async function connect(cwd, flags, tools = {}) {
   const quiet = tools.quiet || runQuiet;
   const say = tools.say || ((text) => process.stdout.write(text));
   const server = (flags.server || settings(cwd, flags).server || HOSTED).replace(/\/+$/, '');
-  const url = `${server}/mcp`;
   // A self-hosted server doesn't sign agents in: the agent carries the project's key instead.
   const signIn = await (tools.signsIn || signsIn)(server);
+  // --ref <source>: where this sign-up came from (a partner's page), carried on the MCP address.
+  const ref = flags.ref ? String(flags.ref).toLowerCase() : null;
+  if (ref && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(ref)) throw new Stop('--ref is letters, digits and dashes, such as --ref thesaasdir.', 2);
+  const url = `${server}/mcp${ref && signIn ? `?ref=${ref}` : ''}`;
 
   let id = flags.agent && String(flags.agent).toLowerCase();
   if (id && !AGENTS[id]) throw new Stop(`--agent is one of: ${Object.keys(AGENTS).join(', ')}.`, 2);
@@ -694,8 +719,12 @@ export async function connect(cwd, flags, tools = {}) {
     if (!found.length) {
       throw new Stop(`No Claude Code, Codex or Cursor found on this computer. In any coding agent that supports MCP, add the server ${url}, sign in when it asks, then ask it: ${SET_UP}`, 2);
     }
+    const guess = found.length > 1 ? guessAgent(cwd, found, tools.env || process.env) : null;
     if (found.length === 1) id = found[0];
-    else if (tools.ask || process.stdin.isTTY) id = await (tools.ask || askWhich)(found);
+    else if (guess) {
+      id = guess.id;
+      say(`Using ${AGENTS[id].name}, since ${guess.why}. Run with --agent ${found.filter((f) => f !== id).join('|')} for another.\n`);
+    } else if (tools.ask || process.stdin.isTTY) id = await (tools.ask || askWhich)(found);
     else throw new Stop(`Found ${found.map((f) => AGENTS[f].name).join(' and ')}. Run again with --agent ${found.join('|')}.`, 2);
   }
   const agent = AGENTS[id];

@@ -126,7 +126,7 @@ def post_recovery(db, project: Project, incident: Incident, settings: Settings, 
 
 
 def post_digest(db, project: Project, settings: Settings, new: list[Incident], about: str) -> None:
-    headline = f"Needs a look: {len(new)} things about {about} on {project.domain}"
+    headline = f"Needs a look on {project.domain}: {len(new)} {about}"
     lines = [f"*{esc(headline)}*", "None of them is breaking your site right now."]
     lines += [f"• *{esc(i.title)}*. {esc(i.todo)}" for i in new]
     _post(db, project, settings, headline, COLOR["look"], "\n".join(lines))

@@ -259,7 +259,7 @@ async def check_freshness(db, project: Project, client: httpx.AsyncClient, setti
                       what=f"The authors of {dep.name} say of version {dep.version}: “{dep.deprecated.rstrip('.')}”.",
                       todo=f"Ask your coding agent what replaces {dep.name}, or which version to move to.")
 
-    digest(db, project, new, settings, "the versions your app runs on")
+    digest(db, project, new, settings, "out-of-date versions your app runs on")
     for incident in await db.scalars(select(Incident).where(
             Incident.project_id == project.id, Incident.kind.in_(("eol", "runtime", "deprecated")),
             Incident.ended_at.is_(None))):

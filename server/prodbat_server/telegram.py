@@ -169,7 +169,7 @@ def post_recovery(db, project: Project, incident: Incident, settings: Settings, 
 
 
 def post_digest(db, project: Project, settings: Settings, new: list[Incident], about: str) -> None:
-    lines = [f"<b>{esc(f'Needs a look: {len(new)} things about {about} on {project.domain}')}</b>",
+    lines = [f"<b>{esc(f'Needs a look on {project.domain}: {len(new)} {about}')}</b>",
              "None of them is breaking your site right now.", ""]
     lines += [f"• <b>{esc(cut(i.title, 200))}</b>. {esc(cut(i.todo, 200))}" for i in new[:10]]
     if len(new) > 10:

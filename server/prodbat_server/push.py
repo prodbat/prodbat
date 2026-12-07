@@ -173,7 +173,7 @@ def post_recovery(db, project: Project, incident: Incident, settings: Settings, 
 
 
 def post_digest(db, project: Project, settings: Settings, new: list[Incident], about: str) -> None:
-    _queue(db, project, settings, f"Needs a look: {len(new)} things about {about} on {project.domain}",
+    _queue(db, project, settings, f"Needs a look on {project.domain}: {len(new)} {about}",
            "None of them is breaking your site right now.")
 
 

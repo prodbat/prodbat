@@ -281,7 +281,7 @@ def test_an_unsupported_language_or_framework_needs_a_look(client, db, project, 
     assert found["rails"].title == "Rails 6.1 no longer gets security fixes"
     # Three findings in one pass are one email, not three.
     email, = emails(db)
-    assert email.subject == "Needs a look: 3 things about the versions your app runs on on yourapp.com"
+    assert email.subject == "Needs a look on yourapp.com: 3 out-of-date versions your app runs on"
     assert "- Rails 6.1 no longer gets security fixes" in email.body and "What to do: Ask your coding agent to move to Node.js 26" in email.body
 
     # After the upgrade the problem closes by itself.
