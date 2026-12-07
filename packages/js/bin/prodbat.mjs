@@ -3,11 +3,16 @@
 // Written to be run by a coding agent: plain text out, exit code 0 when
 // things are fine, and when a human has to decide something it says so
 // and stops instead of guessing.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 
 const HELP = `prodbat: visitors, payments and what is broken, for one site.
 
+  npx prodbat connect               for a person, in their project folder: add Prodbat to their coding agent (Claude Code,
+                                    Codex or Cursor), sign in once in the browser, and start the agent asked to set it up.
+                                    --agent claude|codex|cursor picks one; --no-start only adds and signs in.
   npx prodbat check <site>          a one-off look at any site from outside (no account)
   npx prodbat init --email <addr>   set this project up on hosted Prodbat (prodbat.com). Ask the user for the address:
                                     it gets the alerts and an email to activate the dashboard. Prints the script tag to add.
@@ -51,7 +56,7 @@ function parseArgs(argv) {
   const flags = {}, rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--json' || a === '--help' || a === '--all') flags[a.slice(2)] = true;
+    if (a === '--json' || a === '--help' || a === '--all' || a === '--no-start') flags[a.slice(2)] = true;
     else if (a.startsWith('--') && a.includes('=')) flags[a.slice(2, a.indexOf('='))] = a.slice(a.indexOf('=') + 1);
     else if (a.startsWith('--')) flags[a.slice(2)] = argv[++i];
     else rest.push(a);
@@ -419,9 +424,10 @@ export async function signsIn(server) {
 
 // Adds the prodbat server to each file, keeping any other servers in it.
 // A file that is not valid JSON is left alone.
-export function writeMcp(cwd, server, signIn = false) {
+export function writeMcp(cwd, server, signIn = false, only = null) {
   const written = [], skipped = [];
   for (const [file, entry] of MCP_FILES) {
+    if (only && !only.includes(file.split(path.sep).join('/'))) continue;
     const full = path.join(cwd, file);
     const text = read(full);
     let config = {};
@@ -605,6 +611,119 @@ async function syncConfig(s) {
   await call(s, 'PUT', '/api/config', { auth: s.key, body: { flows: flows || {}, ...(pages ? { pages } : {}) } });
 }
 
+// ---- connect -------------------------------------------------------------------
+// The homepage's one line, `npx prodbat@latest connect`: for a person, not an
+// agent. It adds Prodbat's MCP server to the coding agent they use, runs the
+// browser sign-in, and starts that agent already asked to set Prodbat up, so
+// its first message has Prodbat's tools.
+
+export const SET_UP = 'Set up Prodbat on this project';
+
+export const AGENTS = {
+  claude: {
+    name: 'Claude Code', bin: 'claude',
+    added: ['mcp', 'get', 'prodbat'],  // exits 0 when it exists
+    add: (url) => ['mcp', 'add', '--transport', 'http', 'prodbat', url],
+    login: ['mcp', 'login', 'prodbat'],
+    start: [SET_UP],
+  },
+  codex: {
+    name: 'Codex', bin: 'codex',
+    added: ['mcp', 'list'],  // prints a line starting with prodbat when it exists
+    listed: true,
+    add: (url) => ['mcp', 'add', 'prodbat', '--url', url],
+    login: ['mcp', 'login', 'prodbat'],
+    start: [SET_UP],
+  },
+  cursor: { name: 'Cursor', bin: 'cursor' },
+};
+
+// Whether an agent is installed: its command on the PATH, or for Cursor (whose
+// command line is optional) the app itself.
+function onPath(bin) {
+  if (spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { stdio: 'ignore' }).status === 0) return true;
+  const home = process.env.HOME || process.env.USERPROFILE || '';
+  return bin === 'cursor' && (exists('/Applications/Cursor.app') || Boolean(home && exists(path.join(home, '.cursor'))));
+}
+
+function installedAgents(which) {
+  return Object.keys(AGENTS).filter((id) => which(AGENTS[id].bin));
+}
+
+async function askWhich(choices) {
+  const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    process.stdout.write('Which coding agent do you use for this project?\n'
+      + choices.map((id, i) => `  ${i + 1}. ${AGENTS[id].name}`).join('\n') + '\n');
+    const answer = (await prompt.question(`Number (1-${choices.length}): `)).trim();
+    const picked = choices[Number(answer) - 1] || choices.find((id) => id === answer.toLowerCase());
+    if (!picked) throw new Stop(`Not one of the choices. Run again with --agent ${choices.join('|')}.`, 2);
+    return picked;
+  } finally {
+    prompt.close();
+  }
+}
+
+const runInherit = (bin, args) => spawnSync(bin, args, { stdio: 'inherit' });
+const runQuiet = (bin, args) => spawnSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+
+function alreadyAdded(agent, quiet) {
+  const result = quiet(agent.bin, agent.added);
+  if (result.status !== 0) return false;
+  return agent.listed ? /^\s*prodbat\b/m.test(result.stdout || '') : true;
+}
+
+export async function connect(cwd, flags, tools = {}) {
+  const which = tools.which || onPath;
+  const run = tools.run || runInherit;
+  const quiet = tools.quiet || runQuiet;
+  const say = tools.say || ((text) => process.stdout.write(text));
+  const server = (flags.server || HOSTED).replace(/\/+$/, '');
+  const url = `${server}/mcp`;
+
+  let id = flags.agent && String(flags.agent).toLowerCase();
+  if (id && !AGENTS[id]) throw new Stop(`--agent is one of: ${Object.keys(AGENTS).join(', ')}.`, 2);
+  if (!id) {
+    const found = installedAgents(which);
+    if (!found.length) {
+      throw new Stop(`No Claude Code, Codex or Cursor found on this computer. In any coding agent that supports MCP, add the server ${url}, sign in when it asks, then ask it: ${SET_UP}`, 2);
+    }
+    if (found.length === 1) id = found[0];
+    else if (tools.ask || process.stdin.isTTY) id = await (tools.ask || askWhich)(found);
+    else throw new Stop(`Found ${found.map((f) => AGENTS[f].name).join(' and ')}. Run again with --agent ${found.join('|')}.`, 2);
+  }
+  const agent = AGENTS[id];
+
+  if (id === 'cursor') {
+    const written = writeMcp(cwd, server, true, ['.cursor/mcp.json']);
+    say(`Added Prodbat to Cursor for this project (${written.written.length ? '.cursor/mcp.json' : 'already in .cursor/mcp.json'}).\n`
+      + 'Open this folder in Cursor. In Settings, MCP, turn on prodbat and sign in when it asks. Then ask its agent:\n\n'
+      + `  ${SET_UP}\n`);
+    return;
+  }
+
+  if (alreadyAdded(agent, quiet)) {
+    say(`Prodbat is already added to ${agent.name}.\n`);
+  } else {
+    say(`Adding Prodbat to ${agent.name}...\n`);
+    const added = run(agent.bin, agent.add(url));
+    if (added.status !== 0) throw new Stop(`${agent.name} couldn't add the server. Add ${url} as an MCP server named prodbat, then run this again.`);
+  }
+  say('Signing in. Your browser opens on prodbat.com: sign in and click Allow.\n');
+  const login = run(agent.bin, agent.login);
+  if (login.status !== 0) {
+    say(`Sign-in didn't finish. ${agent.name} will ask you to sign in to Prodbat when you start it (in Claude Code: /mcp).\n`);
+  }
+  if (flags.start === false || flags['no-start']) {
+    say(`Done. Start ${agent.name} in this folder and ask it: ${SET_UP}\n`);
+    return;
+  }
+  say(`Starting ${agent.name}, asked to: ${SET_UP}\n`);
+  const started = run(agent.bin, agent.start);
+  if (started.error) throw new Stop(`Couldn't start ${agent.name}. Start it in this folder and ask it: ${SET_UP}`);
+  process.exitCode = started.status ?? 0;
+}
+
 // ---- commands ----------------------------------------------------------------
 
 export async function main(argv, cwd = process.cwd()) {
@@ -614,6 +733,7 @@ export async function main(argv, cwd = process.cwd()) {
   const s = settings(cwd, flags);
 
   if (command === 'init') return init(cwd, flags);
+  if (command === 'connect') return connect(cwd, flags);
   if (command === 'check') {
     if (!arg) throw new Stop('Which site? For example: npx prodbat check yourapp.com', 2);
     needServer(s);

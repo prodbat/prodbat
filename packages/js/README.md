@@ -6,6 +6,16 @@ Works on Node 18+, Bun, Deno, Supabase Edge Functions, Cloudflare Workers and Ve
 
 ## Set up
 
+In your project folder:
+
+```sh
+npx prodbat@latest connect
+```
+
+It adds Prodbat to the coding agent you use (Claude Code, Codex or Cursor), opens your browser once to sign in, and starts the agent already asked to set Prodbat up. The agent then adds your site, the script tag and the server reporting, and works through the setup checklist. `--agent claude|codex|cursor` picks the agent when you have several; `--no-start` only adds Prodbat and signs in.
+
+An agent can also set a project up directly:
+
 ```sh
 npx prodbat init --email you@example.com
 ```

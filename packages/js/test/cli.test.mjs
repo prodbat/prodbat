@@ -401,3 +401,81 @@ test('any sign of payments, scheduled jobs or a job queue keeps the item on the 
     assert.ok(!skipped(files).includes('S-06'), JSON.stringify(files));
   }
 });
+
+// ---- connect: the homepage's one line --------------------------------------------
+
+import { AGENTS, SET_UP, connect } from '../bin/prodbat.mjs';
+
+function stubs({ installed = [], added = false, codexList = '' } = {}) {
+  const calls = [], said = [];
+  return {
+    calls, said,
+    tools: {
+      which: (bin) => installed.includes(bin),
+      quiet: (bin, args) => {
+        calls.push(['quiet', bin, ...args]);
+        if (bin === 'codex') return { status: 0, stdout: codexList };
+        return { status: added ? 0 : 1, stdout: '' };
+      },
+      run: (bin, args) => { calls.push([bin, ...args]); return { status: 0 }; },
+      say: (text) => said.push(text),
+    },
+  };
+}
+
+test('connect adds Prodbat to Claude Code, signs in and starts it asked to set Prodbat up', async () => {
+  const { calls, said, tools } = stubs({ installed: ['claude'] });
+  await connect(os.tmpdir(), { server: 'https://prodbat.test' }, tools);
+  assert.deepEqual(calls, [
+    ['quiet', 'claude', 'mcp', 'get', 'prodbat'],
+    ['claude', 'mcp', 'add', '--transport', 'http', 'prodbat', 'https://prodbat.test/mcp'],
+    ['claude', 'mcp', 'login', 'prodbat'],
+    ['claude', SET_UP],
+  ]);
+  assert.match(said.join(''), /Your browser opens on prodbat\.com/);
+  process.exitCode = 0;
+});
+
+test('connect leaves an existing server alone, and --no-start only adds and signs in', async () => {
+  const { calls, tools } = stubs({ installed: ['claude'], added: true });
+  await connect(os.tmpdir(), { 'no-start': true }, tools);
+  assert.deepEqual(calls.map((c) => c.slice(0, 3).join(' ')), ['quiet claude mcp', 'claude mcp login']);
+});
+
+test('connect does the same for Codex, finding an existing server in its list', async () => {
+  const fresh = stubs({ installed: ['codex'], codexList: 'Name  Url\nother  https://x\n' });
+  await connect(os.tmpdir(), {}, fresh.tools);
+  assert.deepEqual(fresh.calls.slice(1), [
+    ['codex', 'mcp', 'add', 'prodbat', '--url', 'https://prodbat.com/mcp'],
+    ['codex', 'mcp', 'login', 'prodbat'],
+    ['codex', SET_UP],
+  ]);
+  const again = stubs({ installed: ['codex'], codexList: 'prodbat  https://prodbat.com/mcp\n' });
+  await connect(os.tmpdir(), { 'no-start': true }, again.tools);
+  assert.ok(!again.calls.some((c) => c[2] === 'add'));
+  process.exitCode = 0;
+});
+
+test('connect asks which agent when there are several, and says what to do when there are none', async () => {
+  const several = stubs({ installed: ['claude', 'codex'] });
+  let offered;
+  await connect(os.tmpdir(), { 'no-start': true }, { ...several.tools, ask: async (choices) => { offered = choices; return 'codex'; } });
+  assert.deepEqual(offered, ['claude', 'codex']);
+  assert.ok(several.calls.some((c) => c[0] === 'codex' && c[2] === 'login'));
+
+  const none = stubs({ installed: [] });
+  await assert.rejects(connect(os.tmpdir(), { agent: undefined }, { ...none.tools, which: () => false, ask: null }),
+    /No Claude Code, Codex or Cursor found.*https:\/\/prodbat\.com\/mcp.*Set up Prodbat on this project/s);
+  await assert.rejects(connect(os.tmpdir(), { agent: 'vim' }, none.tools), /--agent is one of: claude, codex, cursor/);
+});
+
+test('connect for Cursor writes the project MCP config with only the address, no key', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prodbat-cursor-'));
+  const { said, tools } = stubs();
+  await connect(dir, { agent: 'cursor', server: 'https://prodbat.test' }, tools);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '.cursor', 'mcp.json'), 'utf8')).mcpServers.prodbat,
+    { url: 'https://prodbat.test/mcp' });
+  assert.ok(!fs.existsSync(path.join(dir, '.mcp.json')), 'only Cursor\'s file');
+  assert.match(said.join(''), /turn on prodbat and sign in.*Set up Prodbat on this project/s);
+  assert.equal(AGENTS.cursor.name, 'Cursor');
+});
