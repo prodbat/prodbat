@@ -94,7 +94,8 @@ def alert_html(project: Project, incident: Incident, settings: Settings, subject
              "If this problem happens again, future alerts will be joined to this thread. \"Needs a look\" never "
              "texts you and never wakes you up.")
     blocks = [
-        eh.band(incident.level, eyebrow=f"{project.domain} · since {since}", big=PREFIX[incident.level],
+        eh.band(incident.level, eyebrow=f"Since {since}",
+                big=f"{project.domain} {'is broken' if incident.level == 'broken' else 'needs a look'}.",
                 headline=incident.title.rstrip(".") + "."),
         eh.rows(("What broke", incident.what), ("Since when", f"{since}."), ("Who", incident.who),
                 ("What to do", incident.todo or DEFAULT_TODO)),
@@ -188,8 +189,21 @@ def digest(db: AsyncSession, project: Project, new: list[Incident], settings: Se
             lines += [f"- {incident.title}", f"  {incident.what}", f"  What to do: {incident.todo}", ""]
         lines += [f"Your page: {settings.base}/d/{project.page_token}", "",
                   "If one of these is not a problem, open your page and press \"This is fine, stop telling me\"."]
-        queue_email(db, project, settings,
-                    f"Needs a look on {project.domain}: {len(new)} {about}", "\n".join(lines))
+        subject = f"Needs a look on {project.domain}: {len(new)} {about}"
+        page = f"{settings.base}/d/{project.page_token}"
+        html = eh.render(subject, [
+            eh.band("look", eyebrow=f"{len(new)} new", big=f"{project.domain} needs a look.",
+                    headline=f"Prodbat found {len(new)} {about}. None of them is breaking your site right now."),
+            eh.items(about[0].upper() + about[1:], [{"bold": i.title.rstrip(".") + ".", "text": i.todo or i.what}
+                                                     for i in new]),
+            eh.agent(f"Prodbat found {len(new)} {about} on {project.domain}. Get them from Prodbat, fix each one, "
+                     "ship it the way this project usually ships, then ask Prodbat to check again."),
+            eh.button(f"See all {len(new)} on Prodbat", page, "ghost"),
+        ], preheader=f"None of them is breaking your site right now.",
+            footer=["Needs a look never texts you and never wakes you up. If one of these is not a problem, open "
+                    "your page and press \"This is fine, stop telling me\"."],
+            footer_links=[("Alert settings", f"{page}/settings")], footnote=f"Watching {project.domain}")
+        queue_email(db, project, settings, subject, "\n".join(lines), html=html)
         slack.post_digest(db, project, settings, new, about)
         telegram.post_digest(db, project, settings, new, about)
         push.post_digest(db, project, settings, new, about)
@@ -210,7 +224,8 @@ def resolve(db: AsyncSession, project: Project, incident: Incident, settings: Se
         body = f"{recovery}\n\nIt was broken for {duration}, from {start}.\n\nYour page: {page}"
         subject = f"Working again: {incident.title} on {project.domain}"
         html = eh.render(subject, [
-            eh.band("ok", eyebrow=f"{project.domain} · checked at {end}", big="Working again", headline=recovery),
+            eh.band("ok", eyebrow=f"{start} to {end} · {duration}", big=f"{project.domain} is working again.",
+                    headline=recovery),
             {"kind": "timeline", "segments": [("#B93A0B", 82), ("#8FDDAA", 18)],
              "start": f"{start} broke", "end": f"{end} working"},
             eh.rows(("What happened", f"{incident.title}. It was broken for {duration}, from {start}."),

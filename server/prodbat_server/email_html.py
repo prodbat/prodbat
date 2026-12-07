@@ -17,11 +17,21 @@ env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
                   autoescape=select_autoescape(["html"]), trim_blocks=False, lstrip_blocks=False)
 
 
+# Images (the logo, the bat heads) are linked from the server that sends the
+# email; the mailer fills in its address, so stored emails don't depend on it.
+ASSETS = "__PRODBAT_ASSETS__"
+
+
 def render(subject: str, blocks: list[dict], preheader: str = "", footer: list[str] | None = None,
            footer_links: list[tuple[str, str]] | None = None, footnote: str = "") -> str:
+    """`footnote` ("Watching yourapp.com") names the site at the top right."""
     return env.get_template("email.html").render(subject=subject, blocks=blocks, preheader=preheader,
                                                  footer=footer or [], footer_links=footer_links or [],
-                                                 footnote=footnote)
+                                                 site=footnote.removeprefix("Watching "))
+
+
+def with_assets(html: str, base: str) -> str:
+    return html.replace(ASSETS, base.rstrip("/"))
 
 
 def band(state: str, eyebrow: str = "", big: str = "", headline: str = "", sub: str = "") -> dict:
@@ -92,7 +102,6 @@ def from_text(subject: str, body: str) -> list[dict]:
         lines = chunk.split("\n")
         stripped = [line.strip() for line in lines]
         if len(stripped) == 1 and (code := CODE.match(stripped[0])):
-            blocks.append(text("Your code is"))
             blocks.append({"kind": "code", "text": code[1]})
             continue
         if all(line.startswith("    ") for line in lines):
@@ -118,7 +127,10 @@ def from_text(subject: str, body: str) -> list[dict]:
                 if words:
                     blocks.append(text(*words))
                     words = []
-                blocks.append({"kind": "bullets", "lines": [s[2:]]})
+                if blocks[-1]["kind"] == "bullets":  # one list, not a box per line
+                    blocks[-1]["lines"].append(s[2:])
+                else:
+                    blocks.append({"kind": "bullets", "lines": [s[2:]]})
             else:
                 words.append(s)
         if words:

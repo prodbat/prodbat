@@ -32,7 +32,7 @@ def test_a_route_failing_for_three_visitors_is_broken_and_emailed_once(client, d
            "to check the live site." in email.body
     assert f"https://pb.example/d/{project.page_token}" in email.body
     # The designed HTML half: the red band, the four rows, the line for the agent and its one-tap Copy page.
-    assert 'bgcolor="#B93A0B"' in email.html and ">Broken</div>" in email.html
+    assert 'bgcolor="#B93A0B"' in email.html and "is broken.</h1>" in email.html and "/static/email/bat-broken.png" in email.html
     for label in ("What broke", "Since when", "Who", "What to do"):
         assert f">{label}</td>" in email.html
     assert f'href="https://pb.example/d/{project.page_token}/copy/T{incident.id}"' in email.html
@@ -63,7 +63,7 @@ def test_when_the_failures_stop_it_closes_with_a_working_again_in_the_same_threa
     assert message["From"] == "Prodbat <alerts@pb.example>"
     # Plain text and the designed HTML, in a mint band, in the same message.
     assert [part.get_content_type() for part in message.iter_parts()] == ["text/plain", "text/html"]
-    assert ">Working again</div>" in email.html and 'bgcolor="#8FDDAA"' in email.html
+    assert "is working again.</h1>" in email.html and 'bgcolor="#8FDDAA"' in email.html
     assert "It was broken for" in email.html
 
     # The same old failures must not reopen it as "needs a look".

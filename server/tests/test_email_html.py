@@ -26,7 +26,7 @@ def test_an_email_with_no_designed_html_still_goes_out_styled_from_its_text():
     assert plain.get_content().strip() == body.strip()
     html = html.get_content()
     assert "<h1" in html and "Prodbat is watching yourapp.com</h1>" in html
-    assert "Your site is loaded from outside every 5 minutes." in html and "&#8226;" in html  # a bullet list
+    assert "Your site is loaded from outside every 5 minutes." in html and "&#10003;" in html  # a checklist
     assert "Run npx prodbat verify and fix what it reports." in html  # the line for the agent, in its dark box
     assert 'href="https://pb.example/d/tok"' in html and ">Open your page</a>" in html
 
@@ -34,7 +34,7 @@ def test_an_email_with_no_designed_html_still_goes_out_styled_from_its_text():
 def test_text_from_strangers_is_escaped_and_a_sign_in_code_is_big():
     html = email_html.html_from_text("Your Prodbat code: 123456", "Your code is 123456\n\n<script>alert(1)</script>")
     assert "<script>alert(1)" not in html and "&lt;script&gt;" in html
-    assert 'letter-spacing:.12em;color:#121416;">123456</div>' in html
+    assert 'color:#8FDDAA;padding-top:10px;">123456</div>' in html
     alert = email_html.render("s", [email_html.rows(("What broke", "<img src=x onerror=alert(1)>"))])
     assert "<img src=x" not in alert
 
@@ -73,3 +73,12 @@ def test_the_copy_page_shows_the_line_for_the_agent_and_copies_it(client, db, pr
     everything = client.get(f"/d/{project.page_token}/copy/all").text
     assert "Go through what Prodbat says needs fixing on yourapp.com" in everything
     assert client.get("/d/not-a-page/copy/all").status_code == 404
+
+
+def test_the_logo_and_bat_are_linked_from_the_sending_server():
+    from prodbat_server.mailer import build
+    from prodbat_server.models import Email
+    from .helpers import SETTINGS
+    email = Email(to="a@example.com", sender_name="Prodbat", subject="Hello", body="Hi there.", message_id="<x@pb>")
+    html = build(email, SETTINGS).get_body(("html",)).get_content()
+    assert "https://pb.example/static/email/logo.png" in html and "__PRODBAT_ASSETS__" not in html
