@@ -1,5 +1,5 @@
 {# The header on every page of a project: needs `token`, `domain`, and `tab` (To do when unset). Errors and
-   uptime, the two jobs Prodbat does, are views of their own; the rest sit under More, with a second row. An extension's account links (Account, Sign out) go on the right. #}
+   uptime, the two jobs Prodbat does, are views of their own; the rest sit under More, with a second row. Alerts and settings goes on the right, with an extension's account links (Sign out). #}
 {% set current = tab | default('todo') %}
 {% set technical = (('logs', 'Logs'), ('metrics', 'Metrics'), ('jobs', 'Jobs'), ('dependencies', 'Dependencies')) %}
 {% set in_technical = current in (technical | map('first') | list) %}
@@ -12,12 +12,12 @@
 <a href="/d/{{ token }}/errors"{% if current == 'errors' %} aria-current="page"{% endif %}>Errors</a>
 <a href="/d/{{ token }}/uptime"{% if current == 'uptime' %} aria-current="page"{% endif %}>Uptime</a>
 <a href="/d/{{ token }}/week"{% if current == 'week' %} aria-current="page"{% endif %}>This week</a>
-<a href="/d/{{ token }}/settings"{% if current == 'settings' %} aria-current="page"{% endif %}>Alerts and settings</a>
 <a href="/d/{{ token }}/logs"{% if in_technical %} aria-current="true"{% endif %}>More</a>
 </nav>
-{% set account = request.app.state.account_links if request is defined else [] %}{% if account %}<nav class="account" aria-label="Account">
+{% set account = request.app.state.account_links if request is defined else [] %}<nav class="account" aria-label="Account">
+<a href="/d/{{ token }}/settings"{% if current == 'settings' %} aria-current="page"{% endif %}>Alerts and settings</a>
 {% for href, label in account %}<a href="{{ href }}">{{ label }}</a>
-{% endfor %}</nav>{% endif %}
+{% endfor %}</nav>
 </div>
 {% if in_technical %}<nav class="technical" aria-label="More"><div class="top-in">
 {% for key, label in technical %}<a href="/d/{{ token }}/{{ key }}"{% if current == key %} aria-current="page"{% endif %}>{{ label }}</a>

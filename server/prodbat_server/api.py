@@ -21,6 +21,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .checks import certificate_expiry, check_site, domain_expiry
+from . import email_html as eh
 from . import security
 from .config import Settings
 from . import dependencies, github, push, queue, setup, slack, telegram, webhooks
@@ -621,8 +622,22 @@ async def queue_test_alert(db, project: Project, settings: Settings) -> bool:
         "",
         f"Your page: {settings.base}/d/{project.page_token}",
     ])
-    emailed = queue_email(db, project, settings,
-                          f"Test: this is what a Prodbat alert for {project.domain} looks like", body) is not None
+    page = f"{settings.base}/d/{project.page_token}"
+    subject = f"Test: this is what a Prodbat alert for {project.domain} looks like"
+    html = eh.render(subject, [
+        eh.band("broken", eyebrow="Test · nothing is wrong", big=f"{project.domain} is broken.",
+                headline="This is what an alert looks like. A real one would say what broke, in one sentence."),
+        eh.rows(("What broke", "POST /api/checkout answered with an error (500) for 4 visitors."),
+                ("Since when", "14:10 today."), ("Who", "4 visitors so far."),
+                ("What to do", "Paste the line below into your coding agent.")),
+        eh.agent(f"Prodbat found a problem on {project.domain}: checkout fails (task T1). Get the details and "
+                 "evidence from Prodbat, find the cause before changing anything, fix it, then ask Prodbat to check "
+                 "the live site."),
+        eh.button(f"Open {project.domain} on Prodbat", page),
+    ], preheader="This is a test. Nothing is wrong.",
+        footer=["This was a test, so nothing needs doing. Real alerts come from this address too."],
+        footer_links=[("Alert settings", f"{page}/settings")], footnote=f"Watching {project.domain}")
+    emailed = queue_email(db, project, settings, subject, body, html=html) is not None
     posted = slack.post_test(db, project, settings)
     chatted = telegram.post_test(db, project, settings)
     pushed = bool(await push.devices(db, project, settings)) and push.post_test(db, project, settings)

@@ -25,7 +25,7 @@ def test_an_email_with_no_designed_html_still_goes_out_styled_from_its_text():
     plain, html = message.iter_parts()
     assert plain.get_content().strip() == body.strip()
     html = html.get_content()
-    assert "<h1" in html and "Prodbat is watching yourapp.com</h1>" in html
+    assert "<h1" in html and "Prodbat is watching yourapp.&#8203;com</h1>" in html
     assert "Your site is loaded from outside every 5 minutes." in html and "&#10003;" in html  # a checklist
     assert "Run npx prodbat verify and fix what it reports." in html  # the line for the agent, in its dark box
     assert 'href="https://pb.example/d/tok"' in html and ">Open your page</a>" in html

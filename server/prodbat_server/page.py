@@ -266,18 +266,18 @@ async def copy_prompt(request: Request, token: str, tid: str) -> HTMLResponse:
 
 @router.get("/d/{token}/settings", response_class=HTMLResponse)
 async def settings_page(request: Request, token: str, sent: str | None = None) -> HTMLResponse:
-    """Where alerts go, and the site's key. An extension may add its own
-    sections at the end (on hosted Prodbat: the owner's plan and account)."""
+    """Where alerts go, and the site's key. An extension may add sections
+    first and last (on hosted Prodbat: Subscribe, then the owner's account)."""
     context = await page_context(request, token, sent)
     extra = request.app.state.settings_sections
-    sections = ""
+    top = bottom = ""
     if extra:
         async with request.app.state.sessions() as db:
             project = await db.scalar(select(Project).where(Project.page_token == token))
-        sections = await extra(request, project)
+        top, bottom = await extra(request, project)
     return templates.TemplateResponse(request, "settings.html",
                                       {**context, "tab": "settings", "domain": context["page"].domain,
-                                       "extra_sections": sections}, headers=PRIVATE)
+                                       "extra_top": top, "extra_bottom": bottom}, headers=PRIVATE)
 
 
 def setup_steps(project: Project, summary, emailed: bool, items: dict | None = None) -> list[dict]:

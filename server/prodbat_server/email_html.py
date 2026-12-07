@@ -12,9 +12,19 @@ import re
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup, escape
 
 env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
                   autoescape=select_autoescape(["html"]), trim_blocks=False, lstrip_blocks=False)
+
+
+def nolink(value: str) -> Markup:
+    """Gmail and Apple Mail turn "getfreecal.com" into a blue link, even in a
+    headline. An invisible break after each dot keeps it plain text."""
+    return Markup(str(escape(value)).replace(".", ".&#8203;"))
+
+
+env.filters["nolink"] = nolink
 
 
 # Images (the logo, the bat heads) are linked from the server that sends the

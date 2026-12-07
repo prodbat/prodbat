@@ -1,5 +1,5 @@
 {% extends "_page_base.html" %}
-{% block title %}Alerts and settings:{% endblock %}
+{% block title %}Settings:{% endblock %}
 {% block style %}
 .settings { max-width: 780px; display: flex; flex-direction: column; gap: 18px; }
 .when { padding: 0; overflow: hidden; }
@@ -17,11 +17,12 @@
 {% endblock %}
 {% block main %}
 <div>
-<h1 class="display">How we reach you</h1>
+<h1 class="display">Settings</h1>
 <p class="lede">Prodbat only interrupts you when visitors are affected. Everything else waits for the Monday email.</p>
 </div>
 
 <div class="settings">
+{% if extra_top %}{{ extra_top | safe }}{% endif %}
 <section class="card when" aria-labelledby="when">
 <h2 id="when">What happens when</h2>
 {% set extra = [('a text' if texts else ''), ('a phone notification' if push else ''), ('a Slack message' if slack else '')] | select | list %}
@@ -198,7 +199,7 @@
 <p class="muted">Your server and your coding agent use it to send Prodbat data. Replace it if it may have leaked; your host then needs the new one.</p>
 <form method="post" action="/d/{{ token }}/key" onsubmit="return confirm('Replace the secret key? The old one stops working at once, and your host will need the new one.')"><button>New secret key</button></form>
 </section>
-{% if extra_sections %}{{ extra_sections | safe }}{% endif %}
+{% if extra_bottom %}{{ extra_bottom | safe }}{% endif %}
 </div>
 {% endblock %}
 {% block script %}{% if push %}// Notifications on this device: ask the browser, then hand its subscription to Prodbat.
