@@ -1,18 +1,25 @@
-"""Two one-off emails around setup: "Prodbat is watching yourapp.com" when the
-first visitor arrives, and "Prodbat hasn't heard from yourapp.com yet" if a
-day passes with nothing at all. Each goes once, and only to a project with
-an address to send to and monitoring switched on."""
+"""One-off emails around setup: "Prodbat is watching yourapp.com" when the
+first visitor arrives; "What Prodbat found on yourapp.com" a day later, with
+everything it turned up straight away (problems, packages to update, when the
+certificate and domain run out), so the owner sees the value on day one; and
+"Prodbat hasn't heard from yourapp.com yet" if a day passes with nothing at
+all. Each goes once, and only to a project with an address to send to and
+monitoring switched on."""
 
 import datetime as dt
 
 from sqlalchemy import func, select
 
+from . import dependencies
 from .config import Settings
 from .incidents import queue_email
 from .models import Dependency, Project
-from .words import clock, plural
+from .summary import Summary, gather
+from .words import clock, day, plural
 
 NUDGE_AFTER = dt.timedelta(hours=24)
+FIRST_LOOK_AFTER = dt.timedelta(hours=24)
+MOST_LISTED = 8
 
 
 def live_email(project: Project, settings: Settings, packages: int) -> tuple[str, str]:
@@ -56,6 +63,59 @@ def nudge_email(project: Project, settings: Settings) -> tuple[str, str]:
     return f"Prodbat hasn't heard from {project.domain} yet", body
 
 
+def first_look_email(project: Project, s: Summary, packages: dict, settings: Settings,
+                     now: dt.datetime) -> tuple[str, str]:
+    page = f"{settings.base}/d/{project.page_token}"
+    fix = [f"{p.title} {p.detail}".strip() for p in s.problems if p.level in ("broken", "look")]
+    someday = list(s.coming_up)
+
+    checked = []
+    if s.checks:
+        checked.append(f"Loaded your site from outside {plural(s.checks, 'time')}.")
+    if packages["total"]:
+        found = packages["problems"]
+        checked.append(f"Checked {plural(packages['total'], 'package')} for security problems and end of support: "
+                       + ("none need attention." if not found else f"{found:,} need attention."))
+    dates = []
+    if project.cert_expires_at:
+        dates.append(f"your certificate is good until {day(project.cert_expires_at)} {project.cert_expires_at.year}")
+    if project.domain_expires_at:
+        dates.append(f"your domain is registered until {day(project.domain_expires_at)} "
+                     f"{project.domain_expires_at.year}")
+    if dates:
+        checked.append(f"Looked up the dates: {' and '.join(dates)}.")
+
+    if fix:
+        subject = f"Prodbat found {plural(len(fix), 'thing')} to fix on {project.domain}"
+    elif someday:
+        subject = f"What Prodbat found on {project.domain} in its first day"
+    else:
+        subject = f"{project.domain} after a day with Prodbat: nothing to fix"
+
+    lines = [f"Prodbat has been watching {project.domain} for a day. Here is what it found.", ""]
+    if fix:
+        lines += ["Worth fixing now:"] + [f"  - {line}" for line in fix[:MOST_LISTED]]
+        if len(fix) > MOST_LISTED:
+            lines.append(f"  - and {len(fix) - MOST_LISTED:,} more on your page.")
+        lines.append("")
+    if someday:
+        lines += ["Worth doing someday:"] + [f"  - {line}" for line in someday[:MOST_LISTED]]
+        if len(someday) > MOST_LISTED:
+            lines.append(f"  - and {len(someday) - MOST_LISTED:,} more on your page.")
+        lines.append("")
+    if not fix and not someday:
+        lines += ["Nothing needs fixing. That's the good outcome: from now on you only hear from Prodbat when "
+                  "something changes.", ""]
+    if checked:
+        lines += ["What Prodbat did:"] + [f"  - {line}" for line in checked] + [""]
+    if fix or someday:
+        lines += ["Your coding agent can work through these, and Prodbat checks the live site again before calling "
+                  "each one fixed. Ask it:",
+                  "    What does Prodbat say needs fixing? Fix the most important thing.", ""]
+    lines += [f"Your page: {page}"]
+    return subject, "\n".join(lines)
+
+
 async def send_setup_emails(sessions, settings: Settings, now: dt.datetime | None = None) -> int:
     now = now or dt.datetime.now(dt.UTC)
     queued = 0
@@ -68,6 +128,15 @@ async def send_setup_emails(sessions, settings: Settings, now: dt.datetime | Non
                                        .where(Dependency.project_id == project.id)) or 0
             queue_email(db, project, settings, *live_email(project, settings, packages))
             project.live_email_at = now
+            queued += 1
+        for project in (await db.scalars(ready.where(
+                Project.live_email_at.is_not(None), Project.first_look_email_at.is_(None),
+                Project.first_data_at < now - FIRST_LOOK_AFTER)
+                .with_for_update(skip_locked=True))).all():
+            summary = await gather(db, project, now)
+            packages = await dependencies.table(db, project)
+            queue_email(db, project, settings, *first_look_email(project, summary, packages, settings, now))
+            project.first_look_email_at = now
             queued += 1
         for project in (await db.scalars(ready.where(
                 Project.first_data_at.is_(None), Project.first_server_at.is_(None),

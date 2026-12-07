@@ -4,7 +4,7 @@ import re
 from fastapi.testclient import TestClient
 
 from prodbat_server.app import create_app
-from prodbat_server.models import Pageview
+from prodbat_server.models import Dependency, Incident, Pageview
 from prodbat_server.setup_emails import send_setup_emails
 
 from .helpers import BROWSER, NOW, SETTINGS, emails, evaluate, failure, http_client, minutes_ago, page_text, run, \
@@ -87,6 +87,43 @@ def test_you_are_live_goes_once_after_the_first_visit_and_nudge_goes_once_after_
     assert emails(db)[-1].subject == "Prodbat hasn't heard from yourapp.com yet"
     assert "Run npx prodbat verify and fix what it reports." in emails(db)[-1].body
     assert setup_emails(db) == 0
+
+
+def test_a_day_after_the_first_visit_the_owner_hears_everything_prodbat_found(db, project):
+    project.first_data_at, project.live_email_at = NOW - dt.timedelta(hours=2), NOW - dt.timedelta(hours=2)
+    project.cert_expires_at = NOW + dt.timedelta(days=60)
+    project.domain_expires_at = NOW + dt.timedelta(days=40)
+    db.add_all([
+        Dependency(project_id=project.id, ecosystem="npm", name="next", version="14.0.0", latest="16.1.0", direct=True),
+        Dependency(project_id=project.id, ecosystem="npm", name="react", version="19.0.0", latest="19.0.0", direct=True),
+        Incident(project_id=project.id, kind="error", key="e1", level="look", started_at=NOW - dt.timedelta(hours=1),
+                 title="A new error on /settings", what="TypeError: x is undefined", who="2 visitors so far.",
+                 data={}),
+    ])
+    db.commit()
+    assert setup_emails(db) == 0  # not a day yet
+
+    project.first_data_at = NOW - dt.timedelta(hours=25)
+    db.commit()
+    assert setup_emails(db) == 1
+    found = emails(db)[-1]
+    assert found.subject == "Prodbat found 1 thing to fix on yourapp.com"
+    assert "Worth fixing now:\n  - A new error on /settings" in found.body
+    assert "next 14.0.0 → 16.1.0" in found.body  # a major version behind, under worth doing someday
+    assert "Worth doing someday:\n  - Your domain needs renewing in" in found.body
+    assert "Checked 2 packages for security problems and end of support: none need attention." in found.body
+    assert "your certificate is good until" in found.body and "your domain is registered until" in found.body
+    assert "What does Prodbat say needs fixing?" in found.body
+    assert setup_emails(db) == 0  # once
+
+
+def test_a_first_day_with_nothing_found_says_so(db, project):
+    project.first_data_at, project.live_email_at = NOW - dt.timedelta(hours=25), NOW - dt.timedelta(hours=25)
+    db.commit()
+    assert setup_emails(db) == 1
+    found = emails(db)[-1]
+    assert found.subject == "yourapp.com after a day with Prodbat: nothing to fix"
+    assert "Nothing needs fixing." in found.body and "What does Prodbat say" not in found.body
 
 
 def test_a_paused_project_is_not_checked_stored_evaluated_or_emailed(client, db, project, site):

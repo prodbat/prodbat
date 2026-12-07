@@ -101,6 +101,8 @@ class Project(Base):
     # One-off emails, so each goes once.
     live_email_at: Mapped[dt.datetime | None] = timestamp()
     nudge_email_at: Mapped[dt.datetime | None] = timestamp()
+    # "What Prodbat found on its first day", sent once a day after the first data.
+    first_look_email_at: Mapped[dt.datetime | None] = timestamp()
     # Text messages when customers are affected: a confirmed number, and a
     # number waiting for its code. A hosted plan can switch texts off.
     sms_to: Mapped[str | None] = mapped_column(Text)
