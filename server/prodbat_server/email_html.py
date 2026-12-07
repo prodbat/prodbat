@@ -1,0 +1,129 @@
+"""The HTML half of every email. The plain text is still sent as the other
+half, for mail apps that show only text.
+
+An email is a list of blocks (a coloured band, labelled rows, a box for the
+coding agent, a button...) rendered into one email-safe layout: tables and
+inline styles, so it looks the same in Gmail, Outlook and Apple Mail. The
+emails Prodbat designs for (alerts, "Working again", the first day, the week,
+the trial) build their blocks by hand; any other email gets blocks made from
+its text by `from_text`, so nothing goes out unstyled."""
+
+import re
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
+                  autoescape=select_autoescape(["html"]), trim_blocks=False, lstrip_blocks=False)
+
+
+def render(subject: str, blocks: list[dict], preheader: str = "", footer: list[str] | None = None,
+           footer_links: list[tuple[str, str]] | None = None, footnote: str = "") -> str:
+    return env.get_template("email.html").render(subject=subject, blocks=blocks, preheader=preheader,
+                                                 footer=footer or [], footer_links=footer_links or [],
+                                                 footnote=footnote)
+
+
+def band(state: str, eyebrow: str = "", big: str = "", headline: str = "", sub: str = "") -> dict:
+    return {"kind": "band", "state": state, "eyebrow": eyebrow, "big": big, "headline": headline, "sub": sub}
+
+
+def rows(*pairs: tuple[str, str]) -> dict:
+    return {"kind": "rows", "rows": [p for p in pairs if p[1]]}
+
+
+def agent(text: str, copy_url: str | None = None, label: str | None = None) -> dict:
+    return {"kind": "agent", "text": text, "copy_url": copy_url, "label": label}
+
+
+def button(text: str, url: str, style: str = "solid") -> dict:
+    return {"kind": "button", "text": text, "url": url, "style": style}
+
+
+def items(title: str, entries: list[dict]) -> dict:
+    return {"kind": "items", "title": title, "items": entries}
+
+
+def did(title: str, lines: list[str]) -> dict:
+    return {"kind": "did", "title": title, "lines": lines}
+
+
+def numbers(pairs: list[tuple[str, str]]) -> dict:
+    return {"kind": "numbers", "numbers": pairs}
+
+
+def text(*lines: str) -> dict:
+    return {"kind": "text", "lines": list(lines)}
+
+
+CHIPS = {"broken": ("#FBE2D8", "#8A2A06"), "look": ("#FCEBC7", "#5C3C00"), "plain": ("#E8EAE3", "#3A4045")}
+
+
+def chip(label: str, tone: str = "plain") -> dict:
+    bg, fg = CHIPS[tone]
+    return {"chip": label, "chip_bg": bg, "chip_fg": fg}
+
+
+# ---- any other email, from its text ------------------------------------------------
+
+URL = re.compile(r"https?://\S+")
+CODE = re.compile(r"^Your code is (\d{6})$")
+
+
+def button_for(url: str) -> str:
+    """What a link's button says, from where it goes."""
+    path = url.split("://", 1)[-1].split("/", 1)[-1] if "/" in url.split("://", 1)[-1] else ""
+    for prefix, label in (("activate/", "Activate"), ("claim/", "Activate"), ("app#plans", "Choose a plan"),
+                          ("billing", "Update your card"), ("app", "Your account")):
+        if path.startswith(prefix):
+            return label
+    if path.startswith("d/"):
+        return "Open your page" if "#" not in path else "Open it on your page"
+    return "Open the link"
+
+
+def from_text(subject: str, body: str) -> list[dict]:
+    """Blocks from a plain-text email: paragraphs, "  - " lists, indented
+    lines for the coding agent, and links on a line of their own as buttons."""
+    blocks: list[dict] = [band("ink", headline=subject)]
+    for chunk in re.split(r"\n\s*\n", body.strip("\n")):
+        lines = chunk.split("\n")
+        stripped = [line.strip() for line in lines]
+        if len(stripped) == 1 and (code := CODE.match(stripped[0])):
+            blocks.append(text("Your code is"))
+            blocks.append({"kind": "code", "text": code[1]})
+            continue
+        if all(line.startswith("    ") for line in lines):
+            blocks.append(agent(" ".join(stripped)))
+            continue
+        if all(s.startswith("- ") for s in stripped):
+            blocks.append({"kind": "bullets", "lines": [s[2:] for s in stripped]})
+            continue
+        words: list[str] = []
+        for line, s in zip(lines, stripped):
+            label, _, rest = s.partition(": ")
+            if URL.fullmatch(s):
+                if words:
+                    blocks.append(text(*words))
+                    words = []
+                blocks.append(button(button_for(s), s))
+            elif rest and URL.fullmatch(rest) and len(label) < 40:
+                if words:
+                    blocks.append(text(*words))
+                    words = []
+                blocks.append(button(button_for(rest) if label.lower() != "your page" else "Open your page", rest))
+            elif s.startswith("- "):
+                if words:
+                    blocks.append(text(*words))
+                    words = []
+                blocks.append({"kind": "bullets", "lines": [s[2:]]})
+            else:
+                words.append(s)
+        if words:
+            blocks.append(text(*words))
+    return blocks
+
+
+def html_from_text(subject: str, body: str) -> str:
+    preheader = next((s for s in (line.strip() for line in body.split("\n")) if s and not URL.fullmatch(s)), "")
+    return render(subject, from_text(subject, body), preheader=preheader[:140])

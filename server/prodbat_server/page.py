@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from . import github, push, slack, telegram, webhooks
 from .api import queue_test_alert, script_tag, test_destinations
-from .incidents import agent_prompt, resolve
+from .incidents import agent_prompt, email_prompt, resolve
 from .models import Email, Incident, Mute, Project, PushSubscription, SiteCheck, hash_secret, new_secret
 from .setup import checklist as setup_checklist
 from .summary import gather
@@ -206,6 +206,62 @@ async def page(request: Request, token: str, sent: str | None = None) -> HTMLRes
 async def week(request: Request, token: str, sent: str | None = None) -> HTMLResponse:
     """The site this week: numbers, sales, pages, where visitors came from, jobs and history."""
     return await render_page(request, token, sent, "week.html", "week")
+
+
+COPY_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copy for your coding agent: Prodbat</title>
+<style>
+body {{ margin: 0; background: #F3F4EF; color: #121416; font: 16px/1.55 Inter, system-ui, -apple-system, sans-serif; }}
+main {{ max-width: 600px; margin: 0 auto; padding: 40px 20px; display: flex; flex-direction: column; gap: 18px; }}
+h1 {{ margin: 0; font-size: 24px; }}
+pre {{ margin: 0; white-space: pre-wrap; background: #14171A; color: #EEF0EA; border-radius: 10px; padding: 18px 20px;
+       font: 15px/1.6 "JetBrains Mono", Menlo, Consolas, monospace; }}
+button {{ align-self: flex-start; min-height: 48px; padding: 0 22px 3px; border: 0; border-radius: 9px; cursor: pointer;
+          background: #8FDDAA; color: #0B2416; font: 600 16px Inter, system-ui, sans-serif; box-shadow: inset 0 -4px 0 #5FB983; }}
+p {{ margin: 0; color: #5A6167; font-size: 14px; }}
+</style></head>
+<body><main>
+<h1>Copy this into your coding agent</h1>
+<pre id="prompt">{prompt}</pre>
+<button type="button" id="copy">Copy</button>
+<p>Paste it into Claude Code, Cursor or whichever agent works on {domain}. <a href="{page}">Open {domain} on Prodbat</a></p>
+</main>
+<script>
+document.getElementById('copy').addEventListener('click', function () {{
+  var b = this, text = document.getElementById('prompt').textContent;
+  function done(m) {{ b.textContent = m; }}
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () {{ done('Copied. Paste it into your agent.'); }},
+    function () {{ done('Select the text above and copy it.'); }});
+  else done('Select the text above and copy it.');
+}});
+</script>
+</body></html>"""
+
+
+@router.get("/d/{token}/copy/{tid}", response_class=HTMLResponse)
+async def copy_prompt(request: Request, token: str, tid: str) -> HTMLResponse:
+    """Where an email's Copy button goes: emails can't run scripts, so this
+    page copies the line for the coding agent in one tap."""
+    from html import escape
+
+    from .tasks import list_tasks
+    settings = request.app.state.settings
+    async with request.app.state.sessions() as db:
+        project = await project_by_token(request, db, token)
+        open_tasks = await list_tasks(db, project, settings)
+    task = next((t for t in open_tasks if t.id.lower() == tid.lower()), None)
+    if task is not None and task.incident is not None:
+        prompt = email_prompt(project, task.incident)[0]
+    elif task is not None:
+        prompt = (f"Prodbat has a setup step for {project.domain} (task {task.id}): {task.title}. Get the steps "
+                  f"from Prodbat and make the change.")
+    else:
+        prompt = (f"Go through what Prodbat says needs fixing on {project.domain}, most important first: get the "
+                  f"details, find the cause, fix it, and ask Prodbat to check each fix on the live site.")
+    page_url = f"{settings.base}/d/{project.page_token}"
+    return HTMLResponse(COPY_PAGE.format(prompt=escape(prompt), domain=escape(project.domain), page=escape(page_url)),
+                        headers=PRIVATE)
 
 
 @router.get("/d/{token}/settings", response_class=HTMLResponse)

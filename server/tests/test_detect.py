@@ -27,8 +27,16 @@ def test_a_route_failing_for_three_visitors_is_broken_and_emailed_once(client, d
     order = [email.body.index(q) for q in ("What broke:", "Since when:", "Who is affected:", "What to do:")]
     assert order == sorted(order)
     assert "answered with an error (500) for 3 visitors in the last 15 minutes" in email.body
-    assert f"Run `npx prodbat task T{incident.id}`" in email.body and f"`npx prodbat done T{incident.id}`" in email.body
+    assert f"Prodbat found a problem on yourapp.com: POST /api/save is failing (task T{incident.id}). Get the " \
+           "details and evidence from Prodbat, find the cause before changing anything, fix it, then ask Prodbat " \
+           "to check the live site." in email.body
     assert f"https://pb.example/d/{project.page_token}" in email.body
+    # The designed HTML half: the red band, the four rows, the line for the agent and its one-tap Copy page.
+    assert 'bgcolor="#B93A0B"' in email.html and ">Broken</div>" in email.html
+    for label in ("What broke", "Since when", "Who", "What to do"):
+        assert f">{label}</td>" in email.html
+    assert f'href="https://pb.example/d/{project.page_token}/copy/T{incident.id}"' in email.html
+    assert "Open yourapp.com on Prodbat" in email.html
 
     text = page_and_week(client, project)
     assert "Your site is broken right now." in text
@@ -53,6 +61,10 @@ def test_when_the_failures_stop_it_closes_with_a_working_again_in_the_same_threa
     message = build(email, SETTINGS)
     assert message["References"] == "<first@pb.example>"
     assert message["From"] == "Prodbat <alerts@pb.example>"
+    # Plain text and the designed HTML, in a mint band, in the same message.
+    assert [part.get_content_type() for part in message.iter_parts()] == ["text/plain", "text/html"]
+    assert ">Working again</div>" in email.html and 'bgcolor="#8FDDAA"' in email.html
+    assert "It was broken for" in email.html
 
     # The same old failures must not reopen it as "needs a look".
     evaluate(db)

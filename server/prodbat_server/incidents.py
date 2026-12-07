@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import Settings
 from .models import Email, Incident, Mute, Project
+from . import email_html as eh
 from . import github, push, slack, telegram, webhooks
 from .texts import queue_text
 from .words import clock, lasted
@@ -34,22 +35,35 @@ def agent_prompt(project: Project, incident: Incident) -> str:
             f"fix the way this project usually ships, then run `npx prodbat done {task.id}`.")
 
 
+def email_prompt(project: Project, incident: Incident) -> tuple[str, str | None]:
+    """The line an alert email gives the owner for their coding agent, and the
+    address of the page that copies it in one tap. The agent knows how to reach
+    Prodbat (its MCP tools or `npx prodbat`) from what setup wrote into the project."""
+    from .tasks import from_incident
+    task = from_incident(incident) if incident.id is not None else None
+    named = f" (task {task.id})" if task else ""
+    prompt = (f"Prodbat found a problem on {project.domain}: {incident.title}{named}. Get the details and evidence "
+              f"from Prodbat, find the cause before changing anything, fix it, then ask Prodbat to check the live "
+              f"site.")
+    return prompt, (f"/d/{project.page_token}/copy/{task.id}" if task else None)
+
+
 def new_message_id(settings: Settings) -> str:
     host = settings.mail_from.rsplit("@", 1)[-1].strip("> ") or "localhost"
     return f"<{uuid.uuid4().hex}@{host}>"
 
 
 def queue_email(db: AsyncSession, project: Project, settings: Settings, subject: str, body: str,
-                in_reply_to: str | None = None, sender_name: str = "Prodbat") -> str | None:
+                in_reply_to: str | None = None, sender_name: str = "Prodbat", html: str | None = None) -> str | None:
     if not project.alert_email or project.paused_at is not None:
         return None
     message_id = new_message_id(settings)
-    db.add(Email(project_id=project.id, to=project.alert_email, subject=subject, body=body,
+    db.add(Email(project_id=project.id, to=project.alert_email, subject=subject, body=body, html=html,
                  message_id=message_id, in_reply_to=in_reply_to, sender_name=sender_name))
     return message_id
 
 
-DEFAULT_TODO = "Paste the line below into your coding agent, or roll back your last deploy."
+DEFAULT_TODO = "Ask your coding agent to fix it with the line below, or roll back your last deploy."
 
 
 def alert_body(project: Project, incident: Incident, settings: Settings) -> str:
@@ -60,21 +74,44 @@ def alert_body(project: Project, incident: Incident, settings: Settings) -> str:
         f"Who is affected: {incident.who}",
         f"What to do: {todo}",
         "",
-        "For your coding agent:",
+        "Say this to your coding agent:",
         "",
-        f"    {agent_prompt(project, incident)}",
+        f"    {email_prompt(project, incident)[0]}",
         "",
         f"Your page: {settings.base}/d/{project.page_token}",
         "",
+        "If this problem happens again, future alerts will be joined to this thread.",
         "If this is not a problem, open your page and press \"This is fine, stop telling me\".",
     ])
+
+
+def alert_html(project: Project, incident: Incident, settings: Settings, subject: str) -> str:
+    since = clock(incident.started_at, project.timezone)
+    prompt, copy = email_prompt(project, incident)
+    page = f"{settings.base}/d/{project.page_token}"
+    after = ("If this problem happens again, future alerts will be joined to this thread. When it works again, you "
+             "get one more email here." if incident.level == "broken" else
+             "If this problem happens again, future alerts will be joined to this thread. \"Needs a look\" never "
+             "texts you and never wakes you up.")
+    blocks = [
+        eh.band(incident.level, eyebrow=f"{project.domain} · since {since}", big=PREFIX[incident.level],
+                headline=incident.title.rstrip(".") + "."),
+        eh.rows(("What broke", incident.what), ("Since when", f"{since}."), ("Who", incident.who),
+                ("What to do", incident.todo or DEFAULT_TODO)),
+        eh.agent(prompt, settings.base + copy if copy else None),
+        eh.button(f"Open {project.domain} on Prodbat", page, "solid" if incident.level == "broken" else "ghost"),
+    ]
+    return eh.render(subject, blocks, preheader=incident.what, footer=[after],
+                     footer_links=[("This is fine, stop telling me", page), ("Alert settings", f"{page}/settings")],
+                     footnote=f"Watching {project.domain}")
 
 
 def queue_alert(db: AsyncSession, project: Project, incident: Incident, settings: Settings,
                 updated: bool = False) -> None:
     subject = f"{PREFIX[incident.level]}: {incident.title} on {project.domain}"
     message_id = queue_email(db, project, settings, subject, alert_body(project, incident, settings),
-                             in_reply_to=incident.message_id)
+                             in_reply_to=incident.message_id,
+                             html=alert_html(project, incident, settings, subject))
     incident.message_id = incident.message_id or message_id
     slack.post_alert(db, project, incident, settings, PREFIX[incident.level], incident.todo or DEFAULT_TODO,
                      agent_prompt(project, incident), clock(incident.started_at, project.timezone))
@@ -168,10 +205,21 @@ def resolve(db: AsyncSession, project: Project, incident: Incident, settings: Se
     incident.ended_at = now
     if incident.level == "broken" and recovery:
         duration = lasted((now - incident.started_at).total_seconds())
-        body = f"{recovery}\n\nIt was broken for {duration}, from {clock(incident.started_at, project.timezone)}.\n\n" \
-               f"Your page: {settings.base}/d/{project.page_token}"
-        queue_email(db, project, settings, f"Working again: {incident.title} on {project.domain}", body,
-                    in_reply_to=incident.message_id)
+        start, end = clock(incident.started_at, project.timezone), clock(now, project.timezone)
+        page = f"{settings.base}/d/{project.page_token}"
+        body = f"{recovery}\n\nIt was broken for {duration}, from {start}.\n\nYour page: {page}"
+        subject = f"Working again: {incident.title} on {project.domain}"
+        html = eh.render(subject, [
+            eh.band("ok", eyebrow=f"{project.domain} · checked at {end}", big="Working again", headline=recovery),
+            {"kind": "timeline", "segments": [("#B93A0B", 82), ("#8FDDAA", 18)],
+             "start": f"{start} broke", "end": f"{end} working"},
+            eh.rows(("What happened", f"{incident.title}. It was broken for {duration}, from {start}."),
+                    ("Checked", f"Prodbat checked from outside at {end}, and it worked.")),
+            eh.button(f"Open {project.domain} on Prodbat", page),
+        ], preheader=f"{recovery} It was broken for {duration}.",
+            footer=["This closes the problem. If it breaks again, you'll get a new email."],
+            footnote=f"Watching {project.domain}")
+        queue_email(db, project, settings, subject, body, in_reply_to=incident.message_id, html=html)
         queue_text(db, project, settings, f"Prodbat. Working again: {incident.title} on {project.domain}, "
                                           f"after {duration}.")
         slack.post_recovery(db, project, incident, settings, recovery, duration)

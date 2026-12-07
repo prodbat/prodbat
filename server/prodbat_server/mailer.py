@@ -9,6 +9,7 @@ from email.utils import formataddr, parseaddr
 from sqlalchemy import select
 
 from .config import Settings
+from .email_html import html_from_text
 from .models import Email
 
 MAX_ATTEMPTS = 5
@@ -24,6 +25,7 @@ def build(email: Email, settings: Settings) -> EmailMessage:
         message["In-Reply-To"] = email.in_reply_to
         message["References"] = email.in_reply_to
     message.set_content(email.body)
+    message.add_alternative(email.html or html_from_text(email.subject, email.body), subtype="html")
     return message
 
 

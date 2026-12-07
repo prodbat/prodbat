@@ -7,6 +7,7 @@ import datetime as dt
 
 from sqlalchemy import select
 
+from . import email_html as eh
 from .config import Settings
 from .incidents import queue_email
 from .models import Incident, Project
@@ -49,6 +50,42 @@ def compose(project: Project, s: Summary, broke: list[str], settings: Settings) 
     return subject, "\n".join(lines)
 
 
+def weekly_html(project: Project, s: Summary, broke: list[str], settings: Settings, subject: str,
+                body: str) -> str:
+    page = f"{settings.base}/d/{project.page_token}"
+    number = {n.label: n for n in s.numbers}
+    if broke:
+        band = eh.band("broken" if any("Still going" in b for b in broke) else "look",
+                       eyebrow=f"{project.domain} · this week",
+                       headline=f"{plural(len(broke), 'thing')} broke this week.")
+    else:
+        band = eh.band("ok", eyebrow=f"{project.domain} · this week", headline="Nothing broke this week.")
+    blocks = [band]
+    figures = [(f"{s.visitors:,}", "visitors")]
+    for label in ("Page views", "Payments", "Paid"):
+        n = number.get(label)
+        if n and n.value != "–":
+            figures.append((n.value, label.lower() + (f" ({n.note})" if n.note else "")))
+    if s.checks:
+        figures.append((f"{s.checks:,}", "times Prodbat loaded your site from outside"))
+    blocks.append(eh.numbers(figures))
+    if broke:
+        blocks.append(eh.items("What broke", [{"text": line} for line in broke]))
+    looks = [p for p in s.problems if p.level in ("look", "broken")]
+    if looks:
+        blocks.append(eh.items("Worth fixing when you have a minute",
+                               [{"bold": p.title, "text": p.detail} for p in looks]))
+        blocks.append(eh.agent(f"Prodbat found {plural(len(looks), 'thing')} to fix on {project.domain}. Go through "
+                               f"them with Prodbat, most important first: get the details, find the cause, fix it, "
+                               f"and ask Prodbat to check each fix on the live site.", f"{page}/copy/all"))
+    if s.coming_up:
+        blocks.append(eh.items("Coming up", [{"text": line} for line in s.coming_up]))
+    blocks.append(eh.button("See the week", f"{page}/week"))
+    return eh.render(subject, blocks, preheader=body.split("\n", 1)[0],
+                     footer=["If this email ever fails to arrive on a Monday, something is wrong with us."],
+                     footnote=f"Watching {project.domain}")
+
+
 def local_monday_start(project: Project, now: dt.datetime) -> dt.datetime | None:
     """When this project's Monday email is due, in UTC, if that is today; else None.
     It goes from 08:00 on Monday in the owner's time zone (UTC until their page
@@ -84,7 +121,8 @@ async def send_weekly(sessions, settings: Settings, now: dt.datetime | None = No
             broke += [f"{i.title}. Still going." for i in await db.scalars(select(Incident).where(
                 Incident.project_id == project.id, Incident.level == "broken", Incident.ended_at.is_(None)))]
             subject, body = compose(project, summary, broke, settings)
-            queue_email(db, project, settings, subject, body, sender_name="Prodbat weekly")
+            queue_email(db, project, settings, subject, body, sender_name="Prodbat weekly",
+                        html=weekly_html(project, summary, broke, settings, subject, body))
             queued += 1
         await db.commit()
     return queued

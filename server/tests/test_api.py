@@ -327,6 +327,10 @@ def test_the_weekly_email_leads_with_their_numbers_and_goes_out_once(client, db,
     assert "Most visitors came from: Google" in email.body
     assert "If this email ever fails to arrive on a Monday, something is wrong with us." in email.body
     assert "upgrade" not in email.body.lower()  # never an offer
+    # The designed HTML half: what broke in an amber band, the numbers, what broke, and a link to the week.
+    assert "1 thing broke this week." in email.html and 'bgcolor="#F2B33D"' in email.html
+    assert ">5</div>" in email.html and "Your site did not load for 7 minutes." in email.html
+    assert f"/d/{project.page_token}/week" in email.html and "upgrade" not in email.html.lower()
 
 
 # ---- MCP ----------------------------------------------------------------

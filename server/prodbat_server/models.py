@@ -391,6 +391,8 @@ class Email(Base):
     sender_name: Mapped[str] = mapped_column(Text, default="Prodbat")
     subject: Mapped[str] = mapped_column(Text)
     body: Mapped[str] = mapped_column(Text)
+    # The designed HTML half; when empty, one is made from the text as it is sent.
+    html: Mapped[str | None] = mapped_column(Text)
     message_id: Mapped[str] = mapped_column(Text)
     in_reply_to: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = timestamp(server_default=func.now())

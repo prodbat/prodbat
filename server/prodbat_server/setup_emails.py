@@ -11,6 +11,7 @@ import datetime as dt
 from sqlalchemy import func, select
 
 from . import dependencies
+from . import email_html as eh
 from .config import Settings
 from .incidents import queue_email
 from .models import Dependency, Project
@@ -64,7 +65,7 @@ def nudge_email(project: Project, settings: Settings) -> tuple[str, str]:
 
 
 def first_look_email(project: Project, s: Summary, packages: dict, settings: Settings,
-                     now: dt.datetime) -> tuple[str, str]:
+                     now: dt.datetime) -> tuple[str, str, str]:
     page = f"{settings.base}/d/{project.page_token}"
     fix = [f"{p.title} {p.detail}".strip() for p in s.problems if p.level in ("broken", "look")]
     someday = list(s.coming_up)
@@ -113,7 +114,38 @@ def first_look_email(project: Project, s: Summary, packages: dict, settings: Set
                   "each one fixed. Ask it:",
                   "    What does Prodbat say needs fixing? Fix the most important thing.", ""]
     lines += [f"Your page: {page}"]
-    return subject, "\n".join(lines)
+
+    fixing = [p for p in s.problems if p.level in ("broken", "look")]
+    prompt = (f"Prodbat found {plural(len(fix), 'thing')} to fix on {project.domain}. Go through them with Prodbat, "
+              f"most important first: get the details, find the cause, fix it, and ask Prodbat to check each fix on "
+              f"the live site.")
+    if fix:
+        headline = f"{plural(len(fix), 'thing')} to fix."
+    elif someday:
+        headline = "Nothing urgent. A few things for someday."
+    else:
+        headline = "Nothing to fix."
+    blocks = [eh.band("ink", eyebrow=f"Day one on {project.domain}", headline=headline,
+                      sub=f"Prodbat has watched {project.domain} for a day. Here's everything it found, so you know "
+                          f"where you stand before anything breaks.")]
+    if fixing:
+        blocks.append(eh.items("Worth fixing now", [
+            {**eh.chip("Broken" if p.level == "broken" else "Needs a look", p.level), "bold": p.title,
+             "text": p.detail} for p in fixing[:MOST_LISTED]]))
+    if someday:
+        blocks.append(eh.items("Worth doing someday", [{"text": line} for line in someday[:MOST_LISTED]]))
+    if not fix and not someday:
+        blocks.append(eh.text("That's the good outcome: from now on you only hear from Prodbat when something "
+                              "changes."))
+    if checked:
+        blocks.append(eh.did("What Prodbat did", checked))
+    if fix:
+        blocks.append(eh.agent(prompt, f"{page}/copy/all"))
+    blocks.append(eh.button(f"Open {project.domain} on Prodbat", page))
+    html = eh.render(subject, blocks, preheader=lines[0],
+                     footer=["From now on you only hear from Prodbat when something changes, and every Monday with "
+                             "the week."], footnote=f"Watching {project.domain}")
+    return subject, "\n".join(lines), html
 
 
 async def send_setup_emails(sessions, settings: Settings, now: dt.datetime | None = None) -> int:
@@ -135,7 +167,8 @@ async def send_setup_emails(sessions, settings: Settings, now: dt.datetime | Non
                 .with_for_update(skip_locked=True))).all():
             summary = await gather(db, project, now)
             packages = await dependencies.table(db, project)
-            queue_email(db, project, settings, *first_look_email(project, summary, packages, settings, now))
+            subject, body, html = first_look_email(project, summary, packages, settings, now)
+            queue_email(db, project, settings, subject, body, html=html)
             project.first_look_email_at = now
             queued += 1
         for project in (await db.scalars(ready.where(
