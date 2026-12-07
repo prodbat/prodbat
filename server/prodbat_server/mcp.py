@@ -195,6 +195,32 @@ variables where the app is hosted.
 """
 
 
+# What each tool does, in the annotations MCP clients and the Claude directory
+# read: a human title, and whether it only reads, can destroy, or reaches out.
+ANNOTATIONS = {
+    "prodbat_start": ("Start watching a site", False, False, True),
+    "prodbat_setup": ("Setup checklist", True, False, False),
+    "prodbat_setup_done": ("Count setup items done", False, False, False),
+    "prodbat_skip_setup": ("Skip a setup item", False, False, False),
+    "prodbat_next_task": ("Next thing to fix", True, False, False),
+    "prodbat_tasks": ("Open tasks", True, False, False),
+    "prodbat_task": ("One task in full", True, False, False),
+    "prodbat_check_task": ("Check a fix on the live site", False, False, True),
+    "prodbat_dismiss_task": ("Dismiss a task", False, False, False),
+    "prodbat_status": ("What is wrong right now", True, False, False),
+    "prodbat_verify": ("Check the site from outside", True, False, True),
+    "prodbat_check": ("Check any public site", True, False, True),
+    "prodbat_suggestions": ("More things to watch", True, False, False),
+    "prodbat_suggestion": ("Steps for one suggestion", True, False, False),
+    "prodbat_test_alert": ("Send a test alert", False, False, True),
+}
+for _tool in TOOLS:
+    _title, _read, _destroys, _outside = ANNOTATIONS[_tool["name"]]
+    _tool["title"] = _title
+    _tool["annotations"] = {"title": _title, "readOnlyHint": _read, "destructiveHint": _destroys,
+                            "openWorldHint": _outside}
+
+
 async def call(request: Request, name: str, args: dict) -> str:
     state = request.app.state
     if name == "prodbat_check":

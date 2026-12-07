@@ -345,6 +345,9 @@ def test_mcp_lists_six_tools_and_runs_them_with_the_projects_key(client, db, pro
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
     tools = rpc(client, "tools/list")["result"]["tools"]
     assert len(tools) == 15 and all(t["inputSchema"]["type"] == "object" for t in tools)
+    # Every tool says what it is and whether it only reads (the Claude connector directory requires it).
+    assert all(t["title"] and {"readOnlyHint", "destructiveHint"} <= t["annotations"].keys() for t in tools)
+    assert next(t for t in tools if t["name"] == "prodbat_status")["annotations"]["readOnlyHint"] is True
 
     status = rpc(client, "tools/call", {"name": "prodbat_status"}, key)["result"]
     assert status["content"][0]["text"].startswith("# yourapp.com: Waiting for your first visitor.")

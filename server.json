@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.prodbat/prodbat",
+  "title": "Prodbat",
+  "description": "Error tracking and uptime your coding agent runs. Each fix is re-checked on the live site.",
+  "version": "0.6.0",
+  "websiteUrl": "https://prodbat.com",
+  "repository": {
+    "url": "https://github.com/prodbat/prodbat",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://prodbat.com/icon.svg",
+      "mimeType": "image/svg+xml"
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://prodbat.com/mcp"
+    }
+  ]
+}
