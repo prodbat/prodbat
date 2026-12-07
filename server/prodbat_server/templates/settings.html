@@ -198,6 +198,7 @@
 <p class="muted">Your server and your coding agent use it to send Prodbat data. Replace it if it may have leaked; your host then needs the new one.</p>
 <form method="post" action="/d/{{ token }}/key" onsubmit="return confirm('Replace the secret key? The old one stops working at once, and your host will need the new one.')"><button>New secret key</button></form>
 </section>
+{% if extra_sections %}{{ extra_sections | safe }}{% endif %}
 </div>
 {% endblock %}
 {% block script %}{% if push %}// Notifications on this device: ask the browser, then hand its subscription to Prodbat.

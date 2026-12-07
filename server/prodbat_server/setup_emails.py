@@ -41,8 +41,6 @@ def live_email(project: Project, settings: Settings, packages: int) -> tuple[str
         "",
         "To see what an alert looks like and make sure it reaches your inbox, send yourself a test:",
         f"  {page}/settings#test-alert",
-        "",
-        f"Your page: {page}",
     ])
     return f"Prodbat is watching {project.domain}", body
 

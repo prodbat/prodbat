@@ -41,6 +41,7 @@ def create_app(settings: Settings | None = None, http: httpx.AsyncClient | None 
     # Optional: (href, label) links at the foot of a page's side menu, such as
     # an extension's list of sites and sign out. None on a self-hosted server.
     app.state.account_links = []
+    app.state.settings_sections = None  # async (request, project) -> HTML for the end of the settings page
     # Extensions first, so their routes win where both define one.
     for module in load_extensions(settings):
         module.setup(app)

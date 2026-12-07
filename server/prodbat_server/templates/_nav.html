@@ -1,5 +1,5 @@
 {# The header on every page of a project: needs `token`, `domain`, and `tab` (To do when unset). Errors and
-   uptime, the two jobs Prodbat does, are views of their own; the rest sit under More, with a second row. An extension's account links (Your sites, Sign out) go on the right. #}
+   uptime, the two jobs Prodbat does, are views of their own; the rest sit under More, with a second row. An extension's account links (Account, Sign out) go on the right. #}
 {% set current = tab | default('todo') %}
 {% set technical = (('logs', 'Logs'), ('metrics', 'Metrics'), ('jobs', 'Jobs'), ('dependencies', 'Dependencies')) %}
 {% set in_technical = current in (technical | map('first') | list) %}

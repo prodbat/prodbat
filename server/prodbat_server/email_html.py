@@ -78,6 +78,8 @@ def button_for(url: str) -> str:
         if path.startswith(prefix):
             return label
     if path.startswith("d/"):
+        if path.endswith("#test-alert"):
+            return "Send a test alert"
         return "Open your page" if "#" not in path else "Open it on your page"
     return "Open the link"
 
