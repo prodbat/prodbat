@@ -340,7 +340,7 @@ def test_mcp_lists_six_tools_and_runs_them_with_the_projects_key(client, db, pro
     assert rpc(client, "initialize")["result"]["serverInfo"]["name"] == "prodbat"
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
     tools = rpc(client, "tools/list")["result"]["tools"]
-    assert len(tools) == 14 and all(t["inputSchema"]["type"] == "object" for t in tools)
+    assert len(tools) == 15 and all(t["inputSchema"]["type"] == "object" for t in tools)
 
     status = rpc(client, "tools/call", {"name": "prodbat_status"}, key)["result"]
     assert status["content"][0]["text"].startswith("# yourapp.com: Waiting for your first visitor.")
@@ -350,9 +350,10 @@ def test_mcp_lists_six_tools_and_runs_them_with_the_projects_key(client, db, pro
     rpc(client, "tools/call", {"name": "prodbat_test_alert"}, key)
     assert len(emails(db)) == 1
 
-    # Without the key the tool answers with an error the agent can read.
+    # Without the key the tool answers with an error the agent can read, and says how to start.
     refused = rpc(client, "tools/call", {"name": "prodbat_status"})["result"]
     assert refused["isError"] is True and "Authorization: Bearer" in refused["content"][0]["text"]
+    assert "call prodbat_start" in refused["content"][0]["text"]
     assert rpc(client, "tools/call", {"name": "nope"}, key)["error"]["code"] == -32602
     assert rpc(client, "resources/list")["error"]["code"] == -32601
 
@@ -377,6 +378,15 @@ def test_mcp_speaks_what_claude_code_and_cursor_send_over_http(client, project, 
         r = rpc(client, "tools/call", {"name": "prodbat_status"}, {"authorization": sent})["result"]
         assert r["isError"] is True and "PRODBAT_KEY is not set in the environment" in r["content"][0]["text"]
     assert "isError" not in rpc(client, "tools/call", {"name": "prodbat_status"}, key)["result"]
+
+
+def test_mcp_added_with_no_key_cannot_start_a_project_on_a_self_hosted_server(client, db):
+    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    session = {"mcp-session-id": r.headers["mcp-session-id"]}
+    started = rpc(client, "tools/call", {"name": "prodbat_start",
+                                         "arguments": {"domain": "new.com", "email": "a@b.com"}}, session)["result"]
+    assert "admin token" in started["content"][0]["text"]
+    assert "isError" in rpc(client, "tools/call", {"name": "prodbat_status"}, session)["result"]
 
 
 # ---- the worker ---------------------------------------------------------
