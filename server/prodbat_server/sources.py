@@ -57,7 +57,8 @@ _ALIASES.update(
     }
 )
 
-_TAG_PARAMS = ("utm_source", "ref", "source")
+# ref first: a partner link may carry the site's own ref and the directory's utm_source.
+_TAG_PARAMS = ("ref", "utm_source", "source")
 
 
 def _match_host(host: str) -> tuple[str, str] | None:

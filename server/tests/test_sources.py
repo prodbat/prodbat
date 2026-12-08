@@ -27,6 +27,8 @@ PAGE = "https://yourapp.com/"
         # A tag on the landing URL wins over the referrer.
         (None, PAGE + "?utm_source=chatgpt.com", ("ChatGPT", "ai")),
         ("https://www.google.com/", PAGE + "?utm_source=newsletter", ("newsletter", "campaign")),
+        # A partner link carrying the site's own ref and the directory's utm_source: the ref names it.
+        ("https://thedevtoolsdir.com/", PAGE + "?utm_source=thedevtoolsdir.com&ref=thedevtoolsdir", ("thedevtoolsdir", "campaign")),
         (None, PAGE + "?ref=producthunt", ("Product Hunt", "social")),
         (None, PAGE + "?ref=hn", ("Hacker News", "social")),
     ],
