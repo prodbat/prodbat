@@ -1,8 +1,16 @@
 # Prodbat
 
-Simple analytics and monitoring for solo founders who build with AI coding tools. One small script and one page: visitors, where they came from, what people pay for, what is breaking, and an email when something breaks.
+<p align="center"><img src="server/prodbat_server/static/email/logo.png" alt="Prodbat" width="220"></p>
 
-This repository is the open-source product. It is early: it runs and is tested locally, and has not yet been run on a real site.
+**Agentic monitoring for apps built with coding agents.** Prodbat watches your live app (errors, uptime, sign-in and checkout, payments, scheduled jobs and the packages it's built on), emails you in plain English when something breaks, and hands each problem to your coding agent, then checks the live site again before it counts as fixed.
+
+Set it up from your project folder:
+
+```sh
+npx prodbat@latest connect
+```
+
+Your agent (Claude Code, Cursor, Codex or any agent that supports MCP) signs in once in your browser and works through the setup. Hosted at [prodbat.com](https://prodbat.com), free for 7 days. This repository is the open-source product behind it.
 
 ## What it does
 
