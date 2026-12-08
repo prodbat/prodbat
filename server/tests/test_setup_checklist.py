@@ -300,6 +300,10 @@ def test_when_setup_is_complete_it_ends_with_a_message_for_the_user(client, db, 
     assert "  - errors from the app's server\n" in text and "starts when the new version" not in text
     assert "  There is nothing you need to do. Prodbat emails you when something breaks." in text
     assert "What only you can do" not in text
+    # The agent asks about a star once, and stars only on a yes.
+    assert ('Then ask the user, once: "Prodbat is open source. Want me to star it on GitHub so other people can '
+            'find it?" Only if they say yes, run `gh api -X PUT user/starred/prodbat/prodbat`') in text
+    assert "Never star it without a yes" in text
 
 
 def test_over_mcp_setup_takes_all_and_several_items_are_marked_at_once(client, db, project, key):
