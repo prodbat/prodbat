@@ -1,6 +1,6 @@
 [project]
 name = "prodbat"
-version = "0.0.2"
+version = "0.0.3"
 description = "Report server errors, scheduled jobs and Stripe events to Prodbat. No dependencies."
 readme = "README.md"
 license = "MIT"

@@ -32,7 +32,7 @@ import urllib.request
 
 __all__ = ["init", "capture_exception", "capture_status", "log", "LogHandler", "ping", "stripe_event", "flush",
            "ASGIMiddleware", "WSGIMiddleware", "flask", "queues"]
-__version__ = "0.0.2"
+__version__ = "0.0.3"
 
 _config = {"key": None, "url": None}
 _queue: "queue.Queue[tuple[str, str, dict | None]]" = queue.Queue(maxsize=200)
@@ -91,25 +91,35 @@ def _work():
 
 
 def _start():
+    """Make sure the sending thread is running. True the first time in this process."""
     global _thread, _runtime_sent
     with _lock:
         if _thread is None or not _thread.is_alive():
             _thread = threading.Thread(target=_work, name="prodbat", daemon=True)
             _thread.start()
         first, _runtime_sent = not _runtime_sent, True
-    if first:  # tell Prodbat which Python this really runs on, once per process
-        try:
-            _queue.put_nowait(("PUT", "/api/runtime", {"language": "python", "version": platform.python_version()}))
-        except Exception:
-            pass
+    return first
+
+
+def _runtime():
+    # Tell Prodbat which Python this really runs on, once per process. It goes out after the
+    # first report, never ahead of it: in a short job that report is the check-in, and the
+    # process may be gone before a second request gets through.
+    try:
+        _queue.put_nowait(("PUT", "/api/runtime", {"language": "python", "version": platform.python_version()}))
+    except Exception:
+        pass
 
 
 def _send(method, path, payload=None):
+    first = False
     try:
-        _start()
+        first = _start()
         _queue.put_nowait((method, path, payload))
     except Exception:
         pass  # a full queue drops the report
+    if first:
+        _runtime()
 
 
 def _after_fork():
@@ -130,7 +140,16 @@ def flush(timeout=2.0):
         time.sleep(0.02)
 
 
-atexit.register(flush)
+# At exit, long enough for two slow requests (each gives up after 5 seconds): a scheduled
+# job's check-in is usually the last thing it does, and losing it reads as "did not run".
+EXIT_WAIT = 12.0
+
+
+def _at_exit():
+    flush(EXIT_WAIT)
+
+
+atexit.register(_at_exit)
 
 
 # ---- errors ---------------------------------------------------------------
@@ -181,7 +200,8 @@ def log(message, level="info", **fields):
             if len(_logs) < MAX_BUFFERED_LOGS:
                 _logs.append({"message": str(message)[:4000], "level": str(level).lower(), "t": time.time(),
                               "fields": fields or None})
-        _start()
+        if _start():
+            _runtime()
     except Exception:
         pass
 

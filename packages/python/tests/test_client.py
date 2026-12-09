@@ -58,7 +58,7 @@ def test_an_exception_is_reported_with_where_it_happened(server):
     assert (body["kind"], body["message"], body["route"], body["status"]) == ("KeyError", "'price_id'", "POST /api/checkout", 500)
     assert body["where"].startswith("tests/test_client.py:") and body["where"].endswith(" in create_session")
     assert "Traceback (most recent call last)" in body["trace"]
-    # The first thing sent in a process is which Python it runs on.
+    # Once per process, Prodbat is told which Python it runs on.
     assert runtime[0]["language"] == "python" and runtime[0]["version"].count(".") == 2
 
 
@@ -236,3 +236,38 @@ def test_nothing_is_raised_when_prodbat_cannot_be_reached_or_is_not_configured()
     prodbat.stripe_event(object())
     prodbat.log("hello")
     prodbat.flush()
+
+
+def test_a_job_that_exits_straight_after_checking_in_is_not_lost_on_a_slow_connection():
+    """The check-in goes out first and the process waits for it: each request here takes
+    1.5 seconds, so the old order (runtime first) and 2-second wait dropped the check-in."""
+    import os
+    import subprocess
+    import sys
+    import time
+
+    arrived = []
+
+    class Slow(BaseHTTPRequestHandler):
+        def record(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            time.sleep(1.5)
+            arrived.append(self.path)
+            self.send_response(202)
+            self.end_headers()
+
+        do_POST = do_PUT = record
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        env = {**os.environ, "PRODBAT_KEY": "pbs_test", "PRODBAT_URL": f"http://127.0.0.1:{httpd.server_port}",
+               "PYTHONPATH": os.path.dirname(os.path.dirname(os.path.abspath(prodbat.__file__)))}
+        subprocess.run([sys.executable, "-c", "import prodbat; prodbat.ping('reminders', every='1h')"],
+                       env=env, check=True, timeout=30)
+    finally:
+        httpd.shutdown()
+    assert arrived == ["/api/ping/reminders?every=1h", "/api/runtime"]
