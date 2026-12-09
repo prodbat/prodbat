@@ -32,7 +32,7 @@ import urllib.request
 
 __all__ = ["init", "capture_exception", "capture_status", "log", "LogHandler", "ping", "stripe_event", "flush",
            "ASGIMiddleware", "WSGIMiddleware", "flask", "queues"]
-__version__ = "0.0.1"
+__version__ = "0.0.2"
 
 _config = {"key": None, "url": None}
 _queue: "queue.Queue[tuple[str, str, dict | None]]" = queue.Queue(maxsize=200)

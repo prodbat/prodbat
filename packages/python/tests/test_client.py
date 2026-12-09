@@ -174,9 +174,28 @@ def test_the_wsgi_and_django_middleware_report_too(server):
     assert not_found_middleware(Request()).status_code == 404
     assert prodbat.django.Middleware(lambda request: Answer(504))(Request()).status_code == 504
     assert prodbat.django.Middleware(lambda request: Answer(200))(Request()).status_code == 200
+
+    # An exception raised in another middleware never reaches process_exception. Django's
+    # got_request_exception signal still carries it: reported once, with its cause, not as a bare 500.
+    class GetRequest:
+        method, path = "GET", "/"
+
+    request = GetRequest()
+
+    def site_middleware(request):
+        try:
+            raise ConnectionError("SSL connection has been closed unexpectedly")
+        except ConnectionError:
+            prodbat.django._on_exception(sender=None, request=request)
+        return Answer(500)
+
+    assert prodbat.django.Middleware(site_middleware)(request).status_code == 500
     prodbat.flush()
     assert [(r["body"]["route"], r["body"]["kind"]) for r in server] == [
-        ("GET /x", "RuntimeError"), ("GET /y", "HTTP 503"), ("POST /pay", "ValueError"), ("POST /pay", "HTTP 504")]
+        ("GET /x", "RuntimeError"), ("GET /y", "HTTP 503"), ("POST /pay", "ValueError"), ("POST /pay", "HTTP 504"),
+        ("GET /", "ConnectionError")]
+    assert server[-1]["body"]["message"] == "SSL connection has been closed unexpectedly"
+    assert "site_middleware" in server[-1]["body"]["trace"]
 
 
 def test_rq_queues_are_read_through_the_same_calls_rq_offers(server):
