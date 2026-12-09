@@ -171,11 +171,112 @@ async def report(db: AsyncSession, project: Project, settings: Settings, *, kind
     worse = incident.level == "look" and level == "broken"
     if worse or incident.level == level:
         incident.title, incident.what, incident.who, incident.todo = title, what, who, todo
-        incident.data = data or incident.data
+        outage = incident.data.get("outage")
+        incident.data = {**(data or incident.data), **({"outage": outage} if outage else {})}
     if worse:
         incident.level = "broken"
-        queue_alert(db, project, incident, settings, updated=True)
+        if gather is None:
+            queue_alert(db, project, incident, settings, updated=True)
+        elif incident not in gather:
+            gather.append(incident)
     return incident
+
+
+# ---- outages ------------------------------------------------------------------
+# When the server or the database has a blip, every page hit in that minute
+# fails at once. That is one problem with one cause, so it is one email: when a
+# pass finds OUTAGE_AT or more new problems, they are sent together, and new
+# ones in the next OUTAGE_WINDOW join it without another email. One "Working
+# again" follows once all of them have stopped.
+OUTAGE_AT = 3
+OUTAGE_WINDOW = dt.timedelta(minutes=30)
+OUTAGE_LISTED = 8
+
+
+def current_outage(open_: list[Incident], now: dt.datetime) -> dict | None:
+    """The outage still being reported, from the open problems that belong to it."""
+    found = [i.data["outage"] for i in open_ if (i.data or {}).get("outage")]
+    found = [o for o in found if dt.datetime.fromisoformat(o["at"]) >= now - OUTAGE_WINDOW]
+    return max(found, key=lambda o: o["at"]) if found else None
+
+
+def alert_many(db: AsyncSession, project: Project, new: list[Incident], settings: Settings,
+               open_: list[Incident], now: dt.datetime) -> None:
+    """The alerts for the problems one pass opened or made worse: one email each,
+    or, when many arrive at once, one for all of them."""
+    if not new:
+        return
+    outage = current_outage(open_, now)
+    if outage is None and len(new) < OUTAGE_AT:
+        for incident in new:
+            queue_alert(db, project, incident, settings, updated=incident.message_id is not None)
+        return
+    broken = [i for i in new if i.level == "broken"]
+    if outage is None or (broken and outage["level"] == "look"):
+        everyone = new + [i for i in open_ if outage and (i.data or {}).get("outage", {}).get("id") == outage["id"]]
+        outage = _outage_email(db, project, everyone, settings, now, outage)
+    for incident in new:
+        incident.data = {**(incident.data or {}), "outage": outage}
+        incident.message_id = incident.message_id or outage["id"]
+        webhooks.post_alert(db, project, incident, settings)  # agents still get each one as a task
+
+
+def _outage_email(db: AsyncSession, project: Project, incidents: list[Incident], settings: Settings,
+                  now: dt.datetime, before: dict | None) -> dict:
+    # Broken first, and paying and signing in before any other page.
+    incidents = sorted(incidents, key=lambda i: (i.level != "broken", not (i.data or {}).get("flow"), i.title))
+    level = "broken" if any(i.level == "broken" for i in incidents) else "look"
+    n = len(incidents)
+    page = f"{settings.base}/d/{project.page_token}"
+    subject = (f"Broken: {n} things failing at once on {project.domain}" if level == "broken"
+               else f"Needs a look: {n} things failed at once on {project.domain}")
+    said = ("Many parts of the site started failing at the same moment. That usually has one cause: the server, "
+            "the database or a deploy. This is one email for all of them, and one more follows when they have "
+            "all stopped.")
+    shown = incidents[:OUTAGE_LISTED]
+    more = f"And {n - len(shown)} more on your page." if n > len(shown) else ""
+    lines = [said, "", *[f"- {i.title}: {i.what}" for i in shown], *([more] if more else []), "",
+             f"Your page: {page}"]
+    prompt = (f"Prodbat saw {n} things on {project.domain} start failing at once. Get them from Prodbat, find the one "
+              "cause they share (the server, the database, a deploy), fix it, then ask Prodbat to check again.")
+    html = eh.render(subject, [
+        eh.band(level, eyebrow=f"{n} at once", big=f"{project.domain} is {'broken' if level == 'broken' else 'failing'}.",
+                headline=said),
+        eh.items("What failed", [{"bold": i.title.rstrip(".") + ".", "text": i.what} for i in shown]
+                 + ([{"bold": "", "text": more}] if more else [])),
+        eh.agent(prompt),
+        eh.button(f"Open {project.domain} on Prodbat", page, "solid" if level == "broken" else "ghost"),
+    ], preheader=said, footer_links=[("Alert settings", f"{page}/settings")], footnote=f"Watching {project.domain}")
+    message_id = queue_email(db, project, settings, subject, "\n".join(lines), html=html,
+                             in_reply_to=before["id"] if before else None)
+    lead = incidents[0]
+    if level == "broken":
+        queue_text(db, project, settings, f"Prodbat. {subject}. {settings.base}/d/{project.page_token}")
+    for channel in (slack, telegram):
+        channel.post_alert(db, project, lead, settings, PREFIX[lead.level], lead.todo or DEFAULT_TODO,
+                           prompt, clock(lead.started_at, project.timezone))
+    push.post_alert(db, project, lead, settings, PREFIX[lead.level])
+    return {"id": (before or {}).get("id") or message_id or new_message_id(settings), "level": level,
+            "at": (before or {}).get("at") or now.isoformat(), "lead": lead.id}
+
+
+def outage_over(db: AsyncSession, project: Project, outage: dict, settings: Settings, now: dt.datetime) -> None:
+    """Every problem in the outage has stopped: one "Working again" in its thread."""
+    if outage["level"] != "broken":
+        return
+    started = dt.datetime.fromisoformat(outage["at"])
+    duration = lasted((now - started).total_seconds())
+    start, end = clock(started, project.timezone), clock(now, project.timezone)
+    page = f"{settings.base}/d/{project.page_token}"
+    said = f"Everything that started failing at {start} has stopped. It was broken for {duration}."
+    subject = f"Working again: {project.domain}"
+    html = eh.render(subject, [
+        eh.band("ok", eyebrow=f"{start} to {end} · {duration}", big=f"{project.domain} is working again.",
+                headline=said),
+        eh.button(f"Open {project.domain} on Prodbat", page),
+    ], preheader=said, footer=["If it breaks again, you'll get a new email."], footnote=f"Watching {project.domain}")
+    queue_email(db, project, settings, subject, f"{said}\n\nYour page: {page}", in_reply_to=outage["id"], html=html)
+    queue_text(db, project, settings, f"Prodbat. Working again: {project.domain}, after {duration}.")
 
 
 def digest(db: AsyncSession, project: Project, new: list[Incident], settings: Settings, about: str) -> None:
@@ -217,7 +318,14 @@ def resolve(db: AsyncSession, project: Project, incident: Incident, settings: Se
     """Close a problem. A broken one gets a "Working again" email when
     there is a `recovery` sentence to send."""
     incident.ended_at = now
-    if incident.level == "broken" and recovery:
+    outage = (incident.data or {}).get("outage")
+    if outage and incident.level == "broken" and recovery:
+        # Part of an outage: its one "Working again" email comes from outage_over. Chat follows the lead problem.
+        if incident.id == outage.get("lead"):
+            duration = lasted((now - incident.started_at).total_seconds())
+            for channel in (slack, telegram, push):
+                channel.post_recovery(db, project, incident, settings, recovery, duration)
+    elif incident.level == "broken" and recovery:
         duration = lasted((now - incident.started_at).total_seconds())
         start, end = clock(incident.started_at, project.timezone), clock(now, project.timezone)
         page = f"{settings.base}/d/{project.page_token}"

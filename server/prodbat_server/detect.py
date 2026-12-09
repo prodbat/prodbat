@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import Settings
 from .flows import SAY, flow_for
-from .incidents import report, resolve
+from .incidents import alert_many, outage_over, report, resolve
 from .models import Incident, Job, Project
 from . import traffic
 from .traffic import VISIT_GAP
@@ -74,6 +74,7 @@ async def evaluate_project(db: AsyncSession, project: Project, settings: Setting
         .where(Incident.project_id == project.id, Incident.ended_at >= now - DAY, Incident.kind.in_(MANAGED))
         .group_by(Incident.kind, Incident.key))}
     still_wrong: set[tuple[str, str]] = set()
+    new: list[Incident] = []  # opened or made worse in this pass, alerted together below
 
     async def fixed_since_claim(existing, query, params) -> bool:
         """The agent said it fixed this at least QUIET_AFTER ago, and it has not happened since."""
@@ -85,7 +86,7 @@ async def evaluate_project(db: AsyncSession, project: Project, settings: Setting
     async def say(kind, key, **fields):
         still_wrong.add((kind, key))
         fields.setdefault("data", {"name": key})
-        await report(db, project, settings, kind=kind, key=key, **fields)
+        await report(db, project, settings, kind=kind, key=key, gather=new, **fields)
 
     # Requests from visitors' browsers that the site's own server failed.
     for r in await db.execute(text("""
@@ -235,9 +236,17 @@ async def evaluate_project(db: AsyncSession, project: Project, settings: Setting
         "job": "The job has checked in again.",
         "queue": "The queue is moving again.",
     }
+    alert_many(db, project, new, settings, list(open_.values()), now)
+    ended = []
     for (kind, key), incident in open_.items():
         if (kind, key) not in still_wrong:
             resolve(db, project, incident, settings, now, recovery.get(kind))
+            ended.append(incident)
+    # An outage is over once none of its broken problems is still open (a 'look' can stay open for a day).
+    still_open = [i for i in [*open_.values(), *new] if i.ended_at is None and i.level == "broken"]
+    for outage in {o["id"]: o for i in ended if (o := (i.data or {}).get("outage"))}.values():
+        if not any((i.data or {}).get("outage", {}).get("id") == outage["id"] for i in still_open):
+            outage_over(db, project, outage, settings, now)
 
 
 NOT_LEARNED = object()

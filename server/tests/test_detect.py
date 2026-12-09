@@ -178,3 +178,35 @@ def test_a_project_without_an_address_gets_problems_but_no_email(db, project):
     db.add_all([failure(project, v, minutes_ago(3)) for v in "abc"])
     evaluate(db)
     assert len(incidents(db)) == 1 and emails(db) == []
+
+
+def test_many_things_failing_at_once_is_one_email_and_one_working_again(db, project):
+    from prodbat_server.models import FailedRequest
+    # A blip: ten pages fail for three visitors each in the same few minutes.
+    routes = [f"/product/{n}" for n in range(10)]
+    db.add_all([failure(project, v, minutes_ago(m), route=r) for r in routes for v, m in [("a", 4), ("b", 3), ("c", 2)]])
+    evaluate(db)
+    email, = emails(db)
+    assert email.subject == "Broken: 10 things failing at once on yourapp.com"
+    assert "That usually has one cause" in email.body and "And 2 more on your page." in email.body
+    assert len(incidents(db)) == 10
+
+    # More pages fail a minute later: they join the outage without another email.
+    db.add_all([failure(project, v, minutes_ago(1), route="/pricing") for v in "abc"])
+    evaluate(db)
+    assert len(emails(db)) == 1 and len(incidents(db)) == 11
+
+    # It stops: the failures are now all over 30 minutes old. One "Working again", in the same thread.
+    db.query(FailedRequest).delete()
+    db.add_all([failure(project, v, minutes_ago(40), route=r) for r in [*routes, "/pricing"] for v in "abc"])
+    evaluate(db)
+    first, done = emails(db)
+    assert done.subject == "Working again: yourapp.com" and done.in_reply_to == first.message_id
+    assert all(i.ended_at is not None for i in incidents(db))
+
+
+def test_two_things_failing_at_once_still_get_their_own_emails(db, project):
+    db.add_all([failure(project, v, minutes_ago(m), route=r) for r in ("/a", "/b") for v, m in [("a", 4), ("b", 3), ("c", 2)]])
+    evaluate(db)
+    assert sorted(e.subject for e in emails(db)) == ["Broken: POST /a is failing on yourapp.com",
+                                                     "Broken: POST /b is failing on yourapp.com"]
