@@ -146,7 +146,7 @@ a { color: #121416; }
 <td valign="middle" style="font-family:{{ MONO }};font-size:12px;line-height:1.4;font-weight:600;color:#A0A79E;">{{ b.label or "For your coding agent" }}</td>
 {%- if b.copy_url %}<td align="right" valign="middle"><a href="{{ b.copy_url }}" style="display:inline-block;background:#8FDDAA;color:#0B2416;text-decoration:none;font-family:{{ SANS }};font-size:14px;font-weight:600;line-height:1;padding:9px 14px 10px;border-radius:8px;border-bottom:3px solid #5FB983;">Copy</a></td>{% endif %}
 </tr></table>
-<div style="font-family:{{ MONO }};font-size:15px;line-height:1.6;color:#EEF0EA;padding-top:12px;">{{ b.text }}</div>
+<div style="font-family:{{ MONO }};font-size:15px;line-height:1.6;color:#EEF0EA;padding-top:12px;">{{ b.text|same_color_links("#EEF0EA") }}</div>
 </td></tr></table>
 </td></tr>
 

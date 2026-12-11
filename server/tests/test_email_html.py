@@ -93,3 +93,12 @@ def test_an_unsubscribe_line_is_a_footer_link_and_a_one_click_header():
     assert msg["List-Unsubscribe"] == "<https://pb.example/updates/unsubscribe?email=a&t=b>"
     html = msg.get_body(("html",)).get_content()
     assert ">Unsubscribe</a>" in html and "Open the link" not in html and "Run in your project folder" in html
+
+
+def test_a_site_name_in_the_line_for_the_agent_keeps_the_text_color_and_copies_clean():
+    html = email_html.render("s", [email_html.agent(
+        "Prodbat found a problem on thesaasdir.com: POST /submit/ failed (task T106). See src/lib/user.ts:42 <b>")])
+    # Already a link in the text's own color, so Gmail and Apple Mail don't make it a blue one.
+    assert '<a href="https://thesaasdir.com" style="color:#EEF0EA;text-decoration:none;">thesaasdir.com</a>: POST' in html
+    assert "\u200b" not in html and "&#8203;" not in html.split("For your coding agent")[1].split("</div>")[0]
+    assert "src/lib/user.ts:42 &lt;b&gt;" in html  # a file in a path is left alone, and text is still escaped

@@ -14,6 +14,8 @@ npx prodbat@latest connect
 
 It adds Prodbat to the coding agent you use (Claude Code, Codex or Cursor), opens your browser once to sign in, and starts the agent already asked to set Prodbat up. The agent then adds your site, the script tag and the server reporting, and works through the setup checklist. With several agents installed it picks the one whose terminal you're in, or the one the project already uses (a `CLAUDE.md`, `.cursorrules` and so on), and asks only when it can't tell; `--agent claude|codex|cursor` picks one yourself. `--no-start` only adds Prodbat and signs in. `--ref <source>` records where you heard about Prodbat, such as a partner's offer, which carries that partner's discount to checkout. On your own server: `--server <url> --key <the key add-site printed>`, or `--token <admin token> --email <addr>` to create the site from here.
 
+On prodbat.com, `connect` reports how far it got: a random id for the run, the step, which agent, and this package's version. Nothing about you or the project is sent. `DO_NOT_TRACK=1` turns it off, and it is never sent to a server of your own.
+
 An agent can also set a project up directly:
 
 ```sh

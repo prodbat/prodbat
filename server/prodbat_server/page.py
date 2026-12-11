@@ -29,12 +29,12 @@ templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"}
 
 
-async def project_by_token(request: Request, db, token: str) -> Project:
+async def project_by_token(request: Request, db, token: str, guarded: bool = True) -> Project:
     project = await db.scalar(select(Project).where(Project.page_token == token))
     if project is None:
         raise HTTPException(404, "no such page")
     guard = request.app.state.page_guard
-    if guard is not None:
+    if guard is not None and guarded:
         await guard(request, project)  # raises to refuse, for example by redirecting to sign-in
     return project
 
@@ -242,13 +242,16 @@ document.getElementById('copy').addEventListener('click', function () {{
 @router.get("/d/{token}/copy/{tid}", response_class=HTMLResponse)
 async def copy_prompt(request: Request, token: str, tid: str) -> HTMLResponse:
     """Where an email's Copy button goes: emails can't run scripts, so this
-    page copies the line for the coding agent in one tap."""
+    page copies the line for the coding agent in one tap. It opens from the
+    email's own secret link without signing in, on hosted Prodbat too: it
+    shows only the line the email already carried, and the email is often
+    read in a browser that isn't signed in."""
     from html import escape
 
     from .tasks import list_tasks
     settings = request.app.state.settings
     async with request.app.state.sessions() as db:
-        project = await project_by_token(request, db, token)
+        project = await project_by_token(request, db, token, guarded=False)
         open_tasks = await list_tasks(db, project, settings)
     task = next((t for t in open_tasks if t.id.lower() == tid.lower()), None)
     if task is not None and task.incident is not None:

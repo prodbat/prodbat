@@ -26,6 +26,21 @@ def nolink(value: str) -> Markup:
 
 env.filters["nolink"] = nolink
 
+# A bare domain ("thesaasdir.com", "yourapp.com/pricing"), not a file in a path ("lib/user.ts").
+_DOMAIN = re.compile(r"(?<![\w/@.-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?![\w-])", re.I)
+
+
+def same_color_links(value: str, color: str) -> Markup:
+    """For text that gets copied (the line for the coding agent): nolink's invisible breaks would
+    be copied too, into a prompt or a command. A domain is instead made a link already, in the
+    text's own color and not underlined, so the mail program leaves it alone and it copies clean."""
+    style = f"color:{color};text-decoration:none;"
+    return Markup(_DOMAIN.sub(lambda m: f'<a href="https://{m.group(1)}" style="{style}">{m.group(1)}</a>',
+                              str(escape(value))))
+
+
+env.filters["same_color_links"] = same_color_links
+
 
 # Images (the logo, the bat heads) are linked from the server that sends the
 # email; the mailer fills in its address, so stored emails don't depend on it.

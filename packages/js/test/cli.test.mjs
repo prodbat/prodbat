@@ -407,9 +407,9 @@ test('any sign of payments, scheduled jobs or a job queue keeps the item on the 
 import { AGENTS, SET_UP, connect, guessAgent } from '../bin/prodbat.mjs';
 
 function stubs({ installed = [], added = false, codexList = '' } = {}) {
-  const calls = [], said = [];
+  const calls = [], said = [], told = [];
   return {
-    calls, said,
+    calls, said, told,
     tools: {
       which: (bin) => installed.includes(bin),
       quiet: (bin, args) => {
@@ -420,6 +420,7 @@ function stubs({ installed = [], added = false, codexList = '' } = {}) {
       run: (bin, args) => { calls.push([bin, ...args]); return { status: 0 }; },
       say: (text) => said.push(text),
       signsIn: async () => true,
+      tell: async (server, body) => { told.push([server, body]); },
       env: {},
     },
   };
@@ -435,6 +436,37 @@ test('connect adds Prodbat to Claude Code, signs in and starts it asked to set P
     ['claude', SET_UP],
   ]);
   assert.match(said.join(''), /Your browser opens on prodbat\.com/);
+  process.exitCode = 0;
+});
+
+test('connect reports each step it reaches to prodbat.com, with nothing about the person or project', async () => {
+  const { told, tools } = stubs({ installed: ['claude'] });
+  await connect(os.tmpdir(), { server: 'https://prodbat.test', ref: 'thesaasdir' }, tools);
+  assert.deepEqual(told.map(([, body]) => [body.step, body.agent]), [
+    ['start', undefined], ['agent', 'claude'], ['added', 'claude'], ['signed-in', 'claude'], ['agent-started', 'claude']]);
+  const [server, first] = told[0];
+  assert.equal(server, 'https://prodbat.test');
+  assert.deepEqual(Object.keys(first).sort(), ['agent', 'ref', 'run', 'step', 'version']);
+  assert.match(first.run, /^[a-f0-9]{16}$/);
+  assert.ok(told.every(([, body]) => body.run === first.run && body.ref === 'thesaasdir' && /^\d+\.\d+\.\d+/.test(body.version)));
+
+  // Sign-in that doesn't finish, and a computer with no agent, are steps too.
+  const unfinished = stubs({ installed: ['claude'] });
+  unfinished.tools.run = (bin, args) => ({ status: args[1] === 'login' ? 1 : 0 });
+  await connect(os.tmpdir(), { 'no-start': true }, unfinished.tools);
+  assert.deepEqual(unfinished.told.map(([, body]) => body.step), ['start', 'agent', 'added', 'sign-in-unfinished']);
+  const none = stubs();
+  await assert.rejects(connect(os.tmpdir(), {}, { ...none.tools, which: () => false, ask: null }));
+  assert.deepEqual(none.told.map(([, body]) => body.step), ['start', 'no-agent']);
+
+  // Never with DO_NOT_TRACK, and never on a self-hosted server.
+  const off = stubs({ installed: ['claude'] });
+  await connect(os.tmpdir(), { 'no-start': true }, { ...off.tools, env: { DO_NOT_TRACK: '1' } });
+  assert.deepEqual(off.told, []);
+  const own = stubs({ installed: ['claude'] });
+  await assert.rejects(connect(fs.mkdtempSync(path.join(os.tmpdir(), 'pb-')), { server: 'https://self.test' },
+    { ...own.tools, signsIn: async () => false }));
+  assert.deepEqual(own.told, []);
   process.exitCode = 0;
 });
 

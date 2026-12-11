@@ -75,6 +75,7 @@ All settings are environment variables. `.env.example` lists them with what each
 | `PRODBAT_DATABASE_URL` | The Postgres database |
 | `PRODBAT_PUBLIC_URL` | The address browsers reach this server at |
 | `PRODBAT_PROXY_HOPS` | Reverse proxies in front of the server (0 if none) |
+| `PRODBAT_CLIENT_IP_HEADER` | Optional: a header your proxy sets to the visitor's address, such as `cf-connecting-ip` behind Cloudflare, used before the hop count. Only when every request comes through that proxy. The log says `visitor address: ...` with what arrives, so you can check |
 | `PRODBAT_ADMIN_TOKEN` | Lets `npx prodbat init --token` create projects over the network |
 | `PRODBAT_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `PRODBAT_MAIL_FROM` | Outgoing email; without a host, emails are printed in the log. Emails go out as plain text with a designed HTML version |
 | `PRODBAT_SMTP_STARTTLS` | `true` (the default) to upgrade the connection with STARTTLS; `false` for a server that doesn't offer it |

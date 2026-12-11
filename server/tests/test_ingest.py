@@ -38,6 +38,24 @@ def test_client_address_is_taken_from_the_trusted_end_of_forwarded_for(client, d
     assert db.scalar(select(func.count(func.distinct(Pageview.visitor)))) == 1
 
 
+def test_a_proxy_that_names_the_visitor_is_believed_over_the_forwarded_list(client, db, project, monkeypatch):
+    # Behind Cloudflare the last forwarded entry is one of its own machines, a different one
+    # on each request, so one person would count as several. Its header names the visitor.
+    monkeypatch.setattr(client.app.state.settings, "client_ip_header", "cf-connecting-ip", raising=False)
+    post(client, {"t": "pv", "u": "https://yourapp.com/"}, ip="203.0.113.7, 172.71.0.1",
+         **{"cf-connecting-ip": "203.0.113.7"})
+    post(client, {"t": "pv", "u": "https://yourapp.com/a"}, ip="203.0.113.7, 172.71.9.9",
+         **{"cf-connecting-ip": "203.0.113.7"})
+    assert db.scalar(select(func.count(func.distinct(Pageview.visitor)))) == 1
+    # Someone else, through the same machine of the proxy's.
+    post(client, {"t": "pv", "u": "https://yourapp.com/"}, ip="198.51.100.9, 172.71.9.9",
+         **{"cf-connecting-ip": "198.51.100.9"})
+    assert db.scalar(select(func.count(func.distinct(Pageview.visitor)))) == 2
+    # Without the header, or with something that isn't an address in it, the hop count decides as before.
+    post(client, {"t": "pv", "u": "https://yourapp.com/b"}, ip="172.71.9.9", **{"cf-connecting-ip": "nonsense"})
+    assert db.scalar(select(func.count(func.distinct(Pageview.visitor)))) == 3
+
+
 def test_neither_address_nor_user_agent_is_stored(client, db, project):
     post(client, {"t": "pv", "u": "https://yourapp.com/"})
     pv = db.scalars(select(Pageview)).one()

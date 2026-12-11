@@ -4,6 +4,7 @@
 // things are fine, and when a human has to decide something it says so
 // and stops instead of guessing.
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -15,6 +16,8 @@ const HELP = `prodbat: visitors, payments and what is broken, for one site.
                                     --agent claude|codex|cursor picks one; --no-start only adds and signs in.
                                     On your own server: --server <url> --token <admin token> --email <addr> (or --key <secret key>).
                                     --ref <source> records where you came from, such as a partner's offer.
+                                    On prodbat.com it reports how far it got (the step, the agent, this version; nothing
+                                    about you or the project). DO_NOT_TRACK=1 turns that off.
   npx prodbat check <site>          a one-off look at any site from outside (no account)
   npx prodbat init --email <addr>   set this project up on hosted Prodbat (prodbat.com). Ask the user for the address:
                                     it gets the alerts and an email to activate the dashboard. Prints the script tag to add.
@@ -261,6 +264,7 @@ export function writeAgentFiles(cwd) {
 }
 
 // The hosted service, used by init when no other server is named.
+const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 export const HOSTED = (process.env.PRODBAT_HOSTED_URL || 'https://prodbat.com').replace(/\/+$/, '');
 
 async function init(cwd, flags) {
@@ -699,6 +703,18 @@ function alreadyAdded(agent, quiet) {
   return agent.listed ? /^\s*prodbat\b/m.test(result.stdout || '') : true;
 }
 
+// connect tells prodbat.com how far it got: a random id for this run, the step, which agent, and
+// this package's version. Nothing about the person or the project. Never on a self-hosted server,
+// and not at all with DO_NOT_TRACK=1. It never holds connect up: two seconds at most, errors ignored.
+async function tellStep(server, body) {
+  try {
+    await fetch(`${server}/api/connect-step`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch { /* not worth a word */ }
+}
+
 export async function connect(cwd, flags, tools = {}) {
   const which = tools.which || onPath;
   const run = tools.run || runInherit;
@@ -711,12 +727,20 @@ export async function connect(cwd, flags, tools = {}) {
   const ref = flags.ref ? String(flags.ref).toLowerCase() : null;
   if (ref && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(ref)) throw new Stop('--ref is letters, digits and dashes, such as --ref thesaasdir.', 2);
   const url = `${server}/mcp${ref && signIn ? `?ref=${ref}` : ''}`;
+  const env = tools.env || process.env;
+  const runId = crypto.randomBytes(8).toString('hex');
+  const quietly = !signIn || env.DO_NOT_TRACK === '1' || env.DO_NOT_TRACK === 'true';
+  let chosen;
+  const tell = (step) => (quietly ? undefined
+    : (tools.tell || tellStep)(server, { run: runId, step, agent: chosen, version: VERSION, ...(ref ? { ref } : {}) }));
+  await tell('start');
 
   let id = flags.agent && String(flags.agent).toLowerCase();
   if (id && !AGENTS[id]) throw new Stop(`--agent is one of: ${Object.keys(AGENTS).join(', ')}.`, 2);
   if (!id) {
     const found = installedAgents(which);
     if (!found.length) {
+      await tell('no-agent');
       throw new Stop(`No Claude Code, Codex or Cursor found on this computer. In any coding agent that supports MCP, add the server ${url}, sign in when it asks, then ask it: ${SET_UP}`, 2);
     }
     const guess = found.length > 1 ? guessAgent(cwd, found, tools.env || process.env) : null;
@@ -728,10 +752,13 @@ export async function connect(cwd, flags, tools = {}) {
     else throw new Stop(`Found ${found.map((f) => AGENTS[f].name).join(' and ')}. Run again with --agent ${found.join('|')}.`, 2);
   }
   const agent = AGENTS[id];
+  chosen = id;
+  await tell('agent');
   if (!signIn) return connectSelfHosted(cwd, { ...flags, server }, agent, id, { run, quiet, say });
 
   if (id === 'cursor') {
     const written = writeMcp(cwd, server, true, ['.cursor/mcp.json']);
+    await tell('cursor-config');
     say(`Added Prodbat to Cursor for this project (${written.written.length ? '.cursor/mcp.json' : 'already in .cursor/mcp.json'}).\n`
       + 'Open this folder in Cursor. In Settings, MCP, turn on prodbat and sign in when it asks. Then ask its agent:\n\n'
       + `  ${SET_UP}\n`);
@@ -743,10 +770,15 @@ export async function connect(cwd, flags, tools = {}) {
   } else {
     say(`Adding Prodbat to ${agent.name}...\n`);
     const added = run(agent.bin, agent.add(url));
-    if (added.status !== 0) throw new Stop(`${agent.name} couldn't add the server. Add ${url} as an MCP server named prodbat, then run this again.`);
+    if (added.status !== 0) {
+      await tell('add-failed');
+      throw new Stop(`${agent.name} couldn't add the server. Add ${url} as an MCP server named prodbat, then run this again.`);
+    }
   }
+  await tell('added');
   say('Signing in. Your browser opens on prodbat.com: sign in and click Allow.\n');
   const login = run(agent.bin, agent.login);
+  await tell(login.status !== 0 ? 'sign-in-unfinished' : 'signed-in');
   if (login.status !== 0) {
     say(`Sign-in didn't finish. ${agent.name} will ask you to sign in to Prodbat when you start it (in Claude Code: /mcp).\n`);
   }
@@ -755,6 +787,8 @@ export async function connect(cwd, flags, tools = {}) {
     return;
   }
   say(`Starting ${agent.name}, asked to: ${SET_UP}\n`);
+  // Said before it starts: the agent runs until the person closes it.
+  await tell('agent-started');
   const started = run(agent.bin, agent.start);
   if (started.error) throw new Stop(`Couldn't start ${agent.name}. Start it in this folder and ask it: ${SET_UP}`);
   process.exitCode = started.status ?? 0;

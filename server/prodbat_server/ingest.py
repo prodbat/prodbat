@@ -7,6 +7,8 @@ codes exist for `prodbat verify` and for debugging.
 
 import datetime as dt
 import hashlib
+import ipaddress
+import logging
 import re
 import secrets
 from typing import Literal
@@ -51,6 +53,15 @@ class Event(BaseModel):
 
 
 def client_ip(request: Request, proxy_hops: int) -> str:
+    settings = getattr(request.app.state, "settings", None)
+    header = getattr(settings, "client_ip_header", None)
+    note_chain(request, header)
+    if header:
+        # The proxy's own word for who is calling. A request that came some
+        # other way doesn't carry it, and falls through to the hops below.
+        named = address(request.headers.get(header, ""))
+        if named:
+            return named
     if proxy_hops > 0:
         # Each trusted proxy appends the address it saw, so the client is
         # proxy_hops entries from the right. Entries further left are
@@ -59,6 +70,43 @@ def client_ip(request: Request, proxy_hops: int) -> str:
         if len(hops) >= proxy_hops:
             return hops[-proxy_hops]
     return request.client.host if request.client else ""
+
+
+def address(value: str) -> str | None:
+    """The address in a header's value, or None when it isn't one."""
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
+# Headers a proxy may set to the visitor's address. Named in the log line below.
+SINGLE_ADDRESS = ("cf-connecting-ip", "true-client-ip", "x-real-ip", "fly-client-ip")
+_chains_noted: set[str] = set()
+
+
+def note_chain(request: Request, header: str | None) -> None:
+    """Logs the shape of the proxy chain the first time each shape is seen, so
+    PRODBAT_PROXY_HOPS and PRODBAT_CLIENT_IP_HEADER can be set from what really
+    arrives. Shapes only (how many entries, public or private, which header
+    agrees with which entry); no address is logged."""
+    if len(_chains_noted) >= 12:
+        return
+    hops = [address(h) for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    kinds = ["not an address" if h is None else "private" if ipaddress.ip_address(h).is_private else "public"
+             for h in hops]
+    singles = []
+    for name in SINGLE_ADDRESS:
+        value = address(request.headers.get(name, ""))
+        if value:
+            at = [str(i) for i, h in enumerate(hops) if h == value]
+            singles.append(f"{name} = entry {', '.join(at)}" if at else f"{name} = not in the list")
+    shape = (f"X-Forwarded-For has {len(hops)} entries [{', '.join(kinds)}]; "
+             f"{'; '.join(singles) or 'no single-address header'}; using "
+             f"{header if header and address(request.headers.get(header, '')) else 'the hop count'}")
+    if shape not in _chains_noted:
+        _chains_noted.add(shape)
+        logging.getLogger("uvicorn.error").info("visitor address: %s", shape)
 
 
 def visitor_hash(salt: bytes, domain: str, ip: str, user_agent: str) -> str:

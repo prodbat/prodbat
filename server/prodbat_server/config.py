@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     # Number of reverse proxies in front of the server that append to
     # X-Forwarded-For. 0 means use the socket address.
     proxy_hops: int = 0
+    # A header the proxy in front sets to the visitor's address, such as
+    # cf-connecting-ip behind Cloudflare. Used before X-Forwarded-For when a
+    # request carries it. Set it only when every request comes through that
+    # proxy, which overwrites whatever the visitor sent.
+    client_ip_header: str | None = None
 
     # Whoever holds this can create projects (`prodbat init --token`).
     # Without it, projects can only be created on the server itself with
